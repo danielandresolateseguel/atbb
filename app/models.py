@@ -8845,6 +8845,286 @@ def fetch_finding_stats(filters=None, auditor_user_id=None, supervisor_scope_nam
     }
 
 
+_FINDING_STATUS_LABELS = {
+    "nuevo": "Nuevo",
+    "respondido": "En tratamiento",
+    "resuelto": "CER-PVE",
+    "cerrado_definitivo": "Cerrado definitivo",
+    "reabierto": "Reabierto",
+}
+
+
+def _parse_finding_datetime(value):
+    """Parsea de forma tolerante los timestamps textuales (UTC) de los hallazgos."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    match = re.match(r"^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?", text)
+    if not match:
+        return None
+    year, month, day, hour, minute, second = match.groups()
+    try:
+        return datetime(
+            int(year), int(month), int(day),
+            int(hour or 0), int(minute or 0), int(second or 0),
+        )
+    except ValueError:
+        return None
+
+
+def _avg_or_none(values):
+    clean = [v for v in values if v is not None]
+    if not clean:
+        return None
+    result = round(sum(clean) / len(clean), 1)
+    return result if result else 0.0
+
+
+def fetch_performance_stats(filters=None, auditor_user_id=None, supervisor_scope_names=None):
+    """Métricas de desempeño por auditor y por supervisor responsable del circuito de hallazgos.
+
+    Los cálculos de tiempos se hacen en Python para ser consistentes entre SQLite y PostgreSQL.
+    """
+    filters = filters or {}
+    from_date = (filters.get("from_date") or "").strip()
+    to_date = (filters.get("to_date") or "").strip()
+
+    stale_days = _treatment_update_alert_window_days()
+    escalated_days = _treatment_update_escalation_days()
+    today = _today_in_app_tz()
+    stale_cutoff = today - timedelta(days=stale_days)
+    escalated_cutoff = today - timedelta(days=escalated_days)
+
+    # Hallazgos del período (base para supervisores, tendencia y estados).
+    finding_where, finding_params = _build_findings_where_sql(
+        {"from_date": from_date, "to_date": to_date},
+        auditor_user_id=auditor_user_id,
+        supervisor_scope_names=supervisor_scope_names,
+    )
+    finding_rows = get_db().execute(
+        f"""
+        SELECT
+            audit_findings.id AS finding_id,
+            audit_findings.audit_id AS audit_id,
+            audit_findings.supervisor_name AS supervisor_name,
+            audit_findings.finding_status AS finding_status,
+            audit_findings.priority AS priority,
+            audit_findings.created_at AS created_at,
+            audit_findings.updated_at AS updated_at,
+            audit_findings.responded_at AS responded_at,
+            audit_findings.resolved_at AS resolved_at,
+            audit_findings.validation_status AS validation_status,
+            audit_findings.effectiveness_status AS effectiveness_status,
+            auditor_users.username AS auditor_username,
+            audits.auditor_name AS auditor_name,
+            owners.username AS owner_username
+        FROM audit_findings
+        INNER JOIN audits ON audits.id = audit_findings.audit_id
+        INNER JOIN audit_items ON audit_items.id = audit_findings.audit_item_id
+        LEFT JOIN mobile_units ON mobile_units.id = audits.mobile_unit_id
+        LEFT JOIN technicians ON technicians.id = audits.technician_id
+        LEFT JOIN users AS auditor_users ON auditor_users.id = audits.auditor_user_id
+        LEFT JOIN users AS owners ON owners.id = audit_findings.owner_user_id
+        {finding_where}
+        """,
+        tuple(finding_params),
+    ).fetchall()
+
+    # Productividad por auditor (auditorías e ítems auditados).
+    audit_where = []
+    audit_params = []
+    append_audit_visibility_filters(audit_where, audit_params)
+    if auditor_user_id is not None:
+        audit_where.append("audits.auditor_user_id = ?")
+        audit_params.append(auditor_user_id)
+    append_supervisor_scope_filters(audit_where, audit_params, supervisor_scope_names=supervisor_scope_names)
+    if from_date:
+        audit_where.append("audits.audit_date >= ?")
+        audit_params.append(from_date)
+    if to_date:
+        audit_where.append("audits.audit_date <= ?")
+        audit_params.append(to_date)
+    audit_where_sql = ("WHERE " + " AND ".join(audit_where)) if audit_where else ""
+    audit_rows = get_db().execute(
+        f"""
+        SELECT
+            COALESCE(auditor_users.username, audits.auditor_name, '') AS person,
+            COUNT(DISTINCT audits.id) AS audits_count,
+            COUNT(audit_items.id) AS items_count,
+            SUM(CASE WHEN audit_items.status IN ('no_cumple', 'nc_menor', 'nc_mayor') THEN 1 ELSE 0 END) AS nc_count
+        FROM audits
+        LEFT JOIN users AS auditor_users ON auditor_users.id = audits.auditor_user_id
+        LEFT JOIN audit_items ON audit_items.audit_id = audits.id
+        {audit_where_sql}
+        GROUP BY COALESCE(auditor_users.username, audits.auditor_name, '')
+        """,
+        tuple(audit_params),
+    ).fetchall()
+
+    def _empty_auditor(person):
+        return {
+            "person": person,
+            "audits_count": 0,
+            "items_count": 0,
+            "nc_count": 0,
+            "findings_count": 0,
+            "high_priority_count": 0,
+            "nc_rate": 0,
+        }
+
+    auditor_map = {}
+    for row in audit_rows:
+        person = (row["person"] or "").strip() or "Sin auditor"
+        entry = auditor_map.setdefault(person, _empty_auditor(person))
+        entry["audits_count"] += int(row["audits_count"] or 0)
+        entry["items_count"] += int(row["items_count"] or 0)
+        entry["nc_count"] += int(row["nc_count"] or 0)
+
+    def _empty_supervisor(person):
+        return {
+            "person": person,
+            "assigned": 0,
+            "responded": 0,
+            "pending_first": 0,
+            "backlog": 0,
+            "stale": 0,
+            "escalated": 0,
+            "reopened": 0,
+            "closed": 0,
+            "validated": 0,
+            "oldest_open_days": None,
+            "first_response_days": [],
+            "resolution_days": [],
+        }
+
+    supervisor_map = {}
+    status_counts = {}
+    trend_created = {}
+    trend_closed = {}
+    all_first_response = []
+    all_resolution = []
+
+    for row in finding_rows:
+        person = (row["owner_username"] or row["supervisor_name"] or "").strip() or "Sin asignar"
+        entry = supervisor_map.setdefault(person, _empty_supervisor(person))
+        entry["assigned"] += 1
+
+        status = (row["finding_status"] or "").strip().lower()
+        status_counts[status] = status_counts.get(status, 0) + 1
+
+        created_dt = _parse_finding_datetime(row["created_at"])
+        responded_dt = _parse_finding_datetime(row["responded_at"])
+        resolved_dt = _parse_finding_datetime(row["resolved_at"])
+        updated_dt = _parse_finding_datetime(row["updated_at"])
+
+        if responded_dt:
+            entry["responded"] += 1
+            if created_dt:
+                duration = (responded_dt - created_dt).total_seconds() / 86400.0
+                entry["first_response_days"].append(duration)
+                all_first_response.append(duration)
+        else:
+            entry["pending_first"] += 1
+
+        if status in ("nuevo", "respondido", "resuelto", "reabierto"):
+            entry["backlog"] += 1
+            if created_dt:
+                age = (today - created_dt.date()).days
+                if entry["oldest_open_days"] is None or age > entry["oldest_open_days"]:
+                    entry["oldest_open_days"] = age
+
+        if status == "respondido" and updated_dt:
+            if updated_dt.date() <= stale_cutoff:
+                entry["stale"] += 1
+            if updated_dt.date() <= escalated_cutoff:
+                entry["escalated"] += 1
+
+        if status == "reabierto":
+            entry["reopened"] += 1
+        if status == "cerrado_definitivo":
+            entry["closed"] += 1
+        if (row["validation_status"] or "").strip().lower() == "validado":
+            entry["validated"] += 1
+
+        if responded_dt and resolved_dt:
+            resolution = (resolved_dt - responded_dt).total_seconds() / 86400.0
+            entry["resolution_days"].append(resolution)
+            all_resolution.append(resolution)
+
+        if created_dt:
+            key = created_dt.strftime("%Y-%m")
+            trend_created[key] = trend_created.get(key, 0) + 1
+        if resolved_dt:
+            key = resolved_dt.strftime("%Y-%m")
+            trend_closed[key] = trend_closed.get(key, 0) + 1
+
+        auditor_person = (row["auditor_username"] or row["auditor_name"] or "").strip() or "Sin auditor"
+        auditor_entry = auditor_map.setdefault(auditor_person, _empty_auditor(auditor_person))
+        auditor_entry["findings_count"] += 1
+        if (row["priority"] or "").strip().lower() == "alta":
+            auditor_entry["high_priority_count"] += 1
+
+    auditors = []
+    for entry in auditor_map.values():
+        items = entry["items_count"]
+        entry["nc_rate"] = round((entry["nc_count"] / items) * 100) if items else 0
+        auditors.append(entry)
+    auditors.sort(key=lambda item: (item["audits_count"], item["findings_count"]), reverse=True)
+
+    supervisors = []
+    for entry in supervisor_map.values():
+        entry["avg_first_response_days"] = _avg_or_none(entry.pop("first_response_days"))
+        entry["avg_resolution_days"] = _avg_or_none(entry.pop("resolution_days"))
+        assigned = entry["assigned"]
+        entry["reopen_rate"] = round((entry["reopened"] / assigned) * 100) if assigned else 0
+        entry["validation_rate"] = round((entry["validated"] / assigned) * 100) if assigned else 0
+        supervisors.append(entry)
+    supervisors.sort(key=lambda item: (item["backlog"], item["assigned"]), reverse=True)
+
+    total_findings = len(finding_rows)
+    total_audits = sum(item["audits_count"] for item in auditors)
+    backlog_total = sum(item["backlog"] for item in supervisors)
+    reopened_total = sum(item["reopened"] for item in supervisors)
+    validated_total = sum(item["validated"] for item in supervisors)
+    summary = {
+        "total_findings": total_findings,
+        "total_audits": total_audits,
+        "backlog": backlog_total,
+        "pending_first_total": sum(item["pending_first"] for item in supervisors),
+        "stale_total": sum(item["stale"] for item in supervisors),
+        "escalated_total": sum(item["escalated"] for item in supervisors),
+        "reopened_total": reopened_total,
+        "closed_total": sum(item["closed"] for item in supervisors),
+        "avg_first_response_days": _avg_or_none(all_first_response),
+        "avg_resolution_days": _avg_or_none(all_resolution),
+        "reopen_rate": round((reopened_total / total_findings) * 100) if total_findings else 0,
+        "validation_rate": round((validated_total / total_findings) * 100) if total_findings else 0,
+        "treatment_alert_days": stale_days,
+        "treatment_escalation_days": escalated_days,
+    }
+
+    trend_periods = sorted(set(trend_created) | set(trend_closed))
+    trend = [
+        {"period": period, "created": trend_created.get(period, 0), "closed": trend_closed.get(period, 0)}
+        for period in trend_periods
+    ][-12:]
+
+    status_breakdown = [
+        {"status": key, "label": _FINDING_STATUS_LABELS.get(key, key.title() or "Sin estado"), "count": count}
+        for key, count in sorted(status_counts.items(), key=lambda item: item[1], reverse=True)
+    ]
+
+    return {
+        "summary": summary,
+        "auditors": auditors,
+        "supervisors": supervisors,
+        "trend": trend,
+        "status_breakdown": status_breakdown,
+    }
+
+
 def fetch_finding_status_breakdown(filters=None, auditor_user_id=None, supervisor_scope_names=None):
     where_sql, params = _build_findings_where_sql(
         filters,

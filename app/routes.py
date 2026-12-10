@@ -71,6 +71,7 @@ from app.models import (
     fetch_findings,
     fetch_finding_stats,
     fetch_finding_status_breakdown,
+    fetch_performance_stats,
     fetch_effectiveness_alerts,
     fetch_finding_detail,
     fetch_finding_events,
@@ -7071,6 +7072,28 @@ def reports():
         trend_weekly=trend_weekly,
         auditors=auditors,
         audit_official_from_date=get_audit_official_from_date(),
+    )
+
+
+@main.route("/desempeno")
+def performance():
+    if not can_view_reports():
+        abort(403)
+
+    user = current_user()
+    auditor_user_id = user["id"] if user and user.get("role") == "auditor" else None
+
+    filters = {
+        "from_date": request.args.get("from_date", "").strip(),
+        "to_date": request.args.get("to_date", "").strip(),
+    }
+
+    perf = fetch_performance_stats(filters, auditor_user_id=auditor_user_id)
+
+    return render_template(
+        "performance.html",
+        filters=filters,
+        perf=perf,
     )
 
 

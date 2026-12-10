@@ -1,0 +1,312 @@
+{% extends "base.html" %}
+
+{% block title %}Desempeño{% endblock %}
+
+{% block extra_head %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
+{% endblock %}
+
+{% block content %}
+<section class="section-heading">
+    <div>
+        <p class="eyebrow">Gerencia</p>
+        <h2>Desempeño</h2>
+    </div>
+</section>
+
+<section class="stats-grid">
+    <article class="card stat-card">
+        <span class="stat-label">Hallazgos</span>
+        <strong class="stat-value">{{ perf.summary.total_findings }}</strong>
+    </article>
+    <article class="card stat-card">
+        <span class="stat-label">Auditorías</span>
+        <strong class="stat-value">{{ perf.summary.total_audits }}</strong>
+    </article>
+    <article class="card stat-card">
+        <span class="stat-label">Backlog activo</span>
+        <strong class="stat-value">{{ perf.summary.backlog }}</strong>
+    </article>
+    <article class="card stat-card">
+        <span class="stat-label">Tiempo medio 1ª respuesta</span>
+        <strong class="stat-value">{% if perf.summary.avg_first_response_days is not none %}{{ perf.summary.avg_first_response_days }} d{% else %}—{% endif %}</strong>
+    </article>
+    <article class="card stat-card">
+        <span class="stat-label">Sin novedades</span>
+        <strong class="stat-value">{{ perf.summary.stale_total }}</strong>
+    </article>
+    <article class="card stat-card">
+        <span class="stat-label">Tasa de reapertura</span>
+        <strong class="stat-value">{{ perf.summary.reopen_rate }}%</strong>
+    </article>
+</section>
+
+<section class="card filter-card">
+    <form class="filter-grid audit-filters" method="get" action="{{ url_for('main.performance') }}">
+        <label>
+            <span>Desde</span>
+            <input type="date" name="from_date" value="{{ filters.from_date }}">
+        </label>
+        <label>
+            <span>Hasta</span>
+            <input type="date" name="to_date" value="{{ filters.to_date }}">
+        </label>
+        <div class="filter-actions">
+            <button class="button button-primary" type="submit">Aplicar</button>
+            <a class="button button-secondary" href="{{ url_for('main.performance') }}">Limpiar</a>
+        </div>
+    </form>
+</section>
+
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;">
+    <section class="card">
+        <div class="section-heading">
+            <div>
+                <p class="eyebrow">Supervisores</p>
+                <h3>Backlog activo por supervisor</h3>
+            </div>
+        </div>
+        <div style="position:relative;height:300px;">
+            <canvas id="chart_backlog"></canvas>
+        </div>
+    </section>
+    <section class="card">
+        <div class="section-heading">
+            <div>
+                <p class="eyebrow">Supervisores</p>
+                <h3>Tiempo medio de 1ª respuesta (días)</h3>
+            </div>
+        </div>
+        <div style="position:relative;height:300px;">
+            <canvas id="chart_response"></canvas>
+        </div>
+    </section>
+    <section class="card">
+        <div class="section-heading">
+            <div>
+                <p class="eyebrow">Período</p>
+                <h3>Hallazgos creados vs. cerrados</h3>
+            </div>
+        </div>
+        <div style="position:relative;height:300px;">
+            <canvas id="chart_trend"></canvas>
+        </div>
+    </section>
+    <section class="card">
+        <div class="section-heading">
+            <div>
+                <p class="eyebrow">Estados</p>
+                <h3>Distribución de hallazgos</h3>
+            </div>
+        </div>
+        <div style="position:relative;height:300px;">
+            <canvas id="chart_status"></canvas>
+        </div>
+    </section>
+</div>
+
+<section class="card table-card">
+    <div class="section-heading">
+        <div>
+            <p class="eyebrow">Productividad</p>
+            <h3>Auditores</h3>
+        </div>
+    </div>
+    {% if perf.auditors %}
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Auditor</th>
+                        <th>Auditorías</th>
+                        <th>Ítems auditados</th>
+                        <th>No conformidades</th>
+                        <th>Tasa NC</th>
+                        <th>Hallazgos</th>
+                        <th>Alta prioridad</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in perf.auditors %}
+                        <tr>
+                            <td>{{ row.person }}</td>
+                            <td>{{ row.audits_count }}</td>
+                            <td>{{ row.items_count }}</td>
+                            <td>{{ row.nc_count }}</td>
+                            <td>{{ row.nc_rate }}%</td>
+                            <td>{{ row.findings_count }}</td>
+                            <td>{{ row.high_priority_count }}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% else %}
+        <p class="empty-state">No hay datos para los filtros seleccionados.</p>
+    {% endif %}
+</section>
+
+<section class="card table-card">
+    <div class="section-heading">
+        <div>
+            <p class="eyebrow">Circuito de hallazgos</p>
+            <h3>Supervisores</h3>
+        </div>
+    </div>
+    {% if perf.supervisors %}
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Supervisor</th>
+                        <th>Asignados</th>
+                        <th>Pend. 1ª resp.</th>
+                        <th>Tiempo 1ª resp. (d)</th>
+                        <th>Tiempo resolución (d)</th>
+                        <th>Backlog</th>
+                        <th>Más antiguo (d)</th>
+                        <th>Sin novedades</th>
+                        <th>Escalados</th>
+                        <th>Reabiertos</th>
+                        <th>% Reapertura</th>
+                        <th>% Validado</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in perf.supervisors %}
+                        <tr>
+                            <td>{{ row.person }}</td>
+                            <td>{{ row.assigned }}</td>
+                            <td>{{ row.pending_first }}</td>
+                            <td>{% if row.avg_first_response_days is not none %}{{ row.avg_first_response_days }}{% else %}—{% endif %}</td>
+                            <td>{% if row.avg_resolution_days is not none %}{{ row.avg_resolution_days }}{% else %}—{% endif %}</td>
+                            <td>{{ row.backlog }}</td>
+                            <td>{% if row.oldest_open_days is not none %}{{ row.oldest_open_days }}{% else %}—{% endif %}</td>
+                            <td>{{ row.stale }}</td>
+                            <td>{{ row.escalated }}</td>
+                            <td>{{ row.reopened }}</td>
+                            <td>{{ row.reopen_rate }}%</td>
+                            <td>{{ row.validation_rate }}%</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <p style="margin-top:8px;color:#64748b;font-size:13px;">Sin novedades: {{ perf.summary.treatment_alert_days }} día(s) o más sin actualizar. Escalados: {{ perf.summary.treatment_escalation_days }} día(s) o más.</p>
+    {% else %}
+        <p class="empty-state">No hay datos para los filtros seleccionados.</p>
+    {% endif %}
+</section>
+
+<script id="perf-data" type="application/json">{{ perf|tojson }}</script>
+<script>
+    (function () {
+        function render() {
+            const node = document.getElementById("perf-data");
+            if (!node || typeof Chart === "undefined") {
+                return;
+            }
+            const data = JSON.parse(node.textContent || "{}");
+            const supervisors = data.supervisors || [];
+            const darker = "#12233f";
+            const accent = "#2563eb";
+            const accentSoft = "#93c5fd";
+            const warn = "#f59e0b";
+            const danger = "#ef4444";
+
+            const backlogCanvas = document.getElementById("chart_backlog");
+            if (backlogCanvas) {
+                const labels = supervisors.map(function (row) { return row.person; });
+                const staleData = supervisors.map(function (row) { return row.stale; });
+                const escalatedData = supervisors.map(function (row) { return row.escalated; });
+                const restData = supervisors.map(function (row) {
+                    const rest = row.backlog - row.stale;
+                    return rest > 0 ? rest : 0;
+                });
+                new Chart(backlogCanvas, {
+                    type: "bar",
+                    data: {
+                        labels: labels,
+                        datasets: [
+                            { label: "En curso", data: restData, backgroundColor: accentSoft },
+                            { label: "Sin novedades", data: staleData, backgroundColor: warn },
+                            { label: "Escalados", data: escalatedData, backgroundColor: danger }
+                        ]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        scales: { x: { stacked: true }, y: { stacked: true, beginAtZero: true } }
+                    }
+                });
+            }
+
+            const responseCanvas = document.getElementById("chart_response");
+            if (responseCanvas) {
+                const labels = supervisors.map(function (row) { return row.person; });
+                const values = supervisors.map(function (row) {
+                    return row.avg_first_response_days === null ? 0 : row.avg_first_response_days;
+                });
+                new Chart(responseCanvas, {
+                    type: "bar",
+                    data: {
+                        labels: labels,
+                        datasets: [{ label: "Días", data: values, backgroundColor: accent }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        indexAxis: "y",
+                        scales: { x: { beginAtZero: true } }
+                    }
+                });
+            }
+
+            const trendCanvas = document.getElementById("chart_trend");
+            if (trendCanvas) {
+                const trend = data.trend || [];
+                new Chart(trendCanvas, {
+                    type: "line",
+                    data: {
+                        labels: trend.map(function (row) { return row.period; }),
+                        datasets: [
+                            { label: "Creados", data: trend.map(function (row) { return row.created; }), borderColor: accent, backgroundColor: accent, tension: 0.3 },
+                            { label: "Cerrados", data: trend.map(function (row) { return row.closed; }), borderColor: darker, backgroundColor: darker, tension: 0.3 }
+                        ]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        scales: { y: { beginAtZero: true } }
+                    }
+                });
+            }
+
+            const statusCanvas = document.getElementById("chart_status");
+            if (statusCanvas) {
+                const status = data.status_breakdown || [];
+                new Chart(statusCanvas, {
+                    type: "doughnut",
+                    data: {
+                        labels: status.map(function (row) { return row.label; }),
+                        datasets: [{
+                            data: status.map(function (row) { return row.count; }),
+                            backgroundColor: [accent, accentSoft, warn, danger, darker, "#64748b"]
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false
+                    }
+                });
+            }
+        }
+
+        if (document.readyState === "loading") {
+            document.addEventListener("DOMContentLoaded", render);
+        } else {
+            render();
+        }
+    }());
+</script>
+{% endblock %}

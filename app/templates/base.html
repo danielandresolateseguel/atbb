@@ -169,6 +169,12 @@
                 <path d="M14 3v5h5"></path>
                 <path d="M9 17h6M9 13h6"></path>
             </svg>
+        {% elif name == "performance" %}
+            <svg class="nav-link-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 19h16"></path>
+                <path d="M4 19V4"></path>
+                <path d="m7 15 3-4 3 3 4-6"></path>
+            </svg>
         {% elif name == "equipment" %}
             <svg class="nav-link-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="m14 7 3-3 3 3-3 3-3-3Z"></path>
@@ -385,6 +391,13 @@
                                     <span class="nav-link-text">
                                         <span class="nav-link-title">Reportes</span>
                                         <span class="nav-link-meta">Paneles y exportables</span>
+                                    </span>
+                                </a>
+                                <a class="nav-link-card" href="{{ url_for('main.performance') }}">
+                                    <span class="nav-link-icon" aria-hidden="true">{{ nav_icon("performance") }}</span>
+                                    <span class="nav-link-text">
+                                        <span class="nav-link-title">Desempeño</span>
+                                        <span class="nav-link-meta">Auditores y supervisores</span>
                                     </span>
                                 </a>
                             {% endif %}
