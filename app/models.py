@@ -9194,11 +9194,41 @@ def fetch_findings(filters=None, auditor_user_id=None, supervisor_scope_names=No
         "effectiveness_due_date": effectiveness_expr,
     }
 
-    sort_expr = sort_map.get(sort_key)
-    if sort_expr:
-        order_by_sql = f"{sort_expr} {direction_sql}, audits.audit_date DESC, audit_findings.updated_at DESC, audit_findings.id DESC"
+    order_params = []
+    if sort_key == "urgency":
+        stale_cutoff = _treatment_update_cutoff_in_app_tz(_treatment_update_alert_window_days()).isoformat()
+        escalated_cutoff = _treatment_update_cutoff_in_app_tz(_treatment_update_escalation_days()).isoformat()
+        validation_cutoff = _pending_validation_cutoff_in_app_tz(_pending_validation_alert_window_days()).isoformat()
+        if is_postgres():
+            stale_cond = "(audit_findings.updated_at AT TIME ZONE 'UTC')::date <= ?::date"
+            escalated_cond = "(audit_findings.updated_at AT TIME ZONE 'UTC')::date <= ?::date"
+            validation_cond = "(audit_findings.resolved_at AT TIME ZONE 'UTC')::date <= ?::date"
+        else:
+            stale_cond = "date(audit_findings.updated_at) <= date(?)"
+            escalated_cond = "date(audit_findings.updated_at) <= date(?)"
+            validation_cond = "date(audit_findings.resolved_at) <= date(?)"
+        order_by_sql = (
+            "CASE "
+            "WHEN audit_findings.finding_status = 'reabierto' THEN 0 "
+            f"WHEN audit_findings.finding_status = 'respondido' AND {escalated_cond} THEN 1 "
+            f"WHEN audit_findings.finding_status = 'respondido' AND {stale_cond} THEN 2 "
+            "WHEN audit_findings.finding_status = 'resuelto' "
+            "AND COALESCE(audit_findings.validation_status, '') != 'validado' "
+            f"AND {validation_cond} THEN 3 "
+            "WHEN audit_findings.finding_status = 'nuevo' THEN 4 "
+            "WHEN audit_findings.finding_status = 'respondido' THEN 5 "
+            "WHEN audit_findings.finding_status = 'resuelto' THEN 6 "
+            "ELSE 7 END ASC, "
+            "CASE audit_findings.priority WHEN 'alta' THEN 0 WHEN 'media' THEN 1 ELSE 2 END ASC, "
+            "audit_findings.created_at ASC, audit_findings.id ASC"
+        )
+        order_params = [escalated_cutoff, stale_cutoff, validation_cutoff]
     else:
-        order_by_sql = "audits.audit_date DESC, audit_findings.updated_at DESC, audit_findings.id DESC"
+        sort_expr = sort_map.get(sort_key)
+        if sort_expr:
+            order_by_sql = f"{sort_expr} {direction_sql}, audits.audit_date DESC, audit_findings.updated_at DESC, audit_findings.id DESC"
+        else:
+            order_by_sql = "audits.audit_date DESC, audit_findings.updated_at DESC, audit_findings.id DESC"
 
     rows = get_db().execute(
         f"""
@@ -9241,7 +9271,7 @@ def fetch_findings(filters=None, auditor_user_id=None, supervisor_scope_names=No
         LIMIT ?
         OFFSET ?
         """,
-        tuple(list(params) + [limit, offset]),
+        tuple(list(params) + order_params + [limit, offset]),
     ).fetchall()
     normalized = [dict(row) for row in rows]
     _annotate_findings_effectiveness(normalized)

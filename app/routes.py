@@ -7542,6 +7542,14 @@ def findings_list():
     }
     auditor_user_id = current_auditor_user_id()
     supervisor_scope_names = current_supervisor_scope_names()
+    fetch_filters = dict(filters)
+    effective_sort = filters["sort"]
+    effective_dir = filters["dir"]
+    if is_supervisor() and not effective_sort and not filters["quick_filter"]:
+        effective_sort = "urgency"
+        effective_dir = "asc"
+    fetch_filters["sort"] = effective_sort
+    fetch_filters["dir"] = effective_dir
     page_raw = (request.args.get("page") or "").strip()
     page = 1
     if page_raw:
@@ -7555,7 +7563,7 @@ def findings_list():
     panel_filters = dict(filters)
     panel_filters["quick_filter"] = ""
     findings_total = count_findings(
-        filters,
+        fetch_filters,
         auditor_user_id=auditor_user_id,
         supervisor_scope_names=supervisor_scope_names,
     )
@@ -7564,7 +7572,7 @@ def findings_list():
         page = page_count
     offset = (page - 1) * page_size
     findings = fetch_findings(
-        filters,
+        fetch_filters,
         auditor_user_id=auditor_user_id,
         supervisor_scope_names=supervisor_scope_names,
         limit=page_size,
@@ -7749,6 +7757,7 @@ def findings_list():
         quick_filter_cards=quick_filter_cards,
         quick_filter_urls=quick_filter_urls,
         filters=filters,
+        effective_sort=fetch_filters["sort"],
         filter_active=filter_active,
         mobile_units=mobile_units,
         location_options=location_options,

@@ -56,7 +56,16 @@
     <div>
         <p class="eyebrow">Seguimiento</p>
         <h2>{% if is_supervisor %}Mi bandeja de hallazgos{% else %}Hallazgos{% endif %}</h2>
+        {% if is_supervisor and effective_sort == 'urgency' %}
+            <p class="findings-heading-note">Ordenados por urgencia: primero lo que necesita acción hoy.</p>
+        {% endif %}
     </div>
+    {% if is_supervisor %}
+        <div class="filter-actions">
+            <a class="button {% if effective_sort == 'urgency' %}button-primary{% else %}button-secondary{% endif %}"
+               href="{{ findings_url({'sort': 'urgency', 'dir': 'asc', 'quick_filter': '', 'page': 1}) }}">Mi día</a>
+        </div>
+    {% endif %}
 </section>
 
 <section class="stats-grid stats-grid-findings">
@@ -416,6 +425,11 @@
 </section>
 
 <style>
+    .findings-heading-note {
+        margin: 6px 0 0;
+        font-size: 0.85rem;
+        color: rgba(255, 255, 255, 0.75);
+    }
     .quick-range {
         margin-top: 12px;
         display: flex;
