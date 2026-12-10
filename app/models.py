@@ -8908,7 +8908,11 @@ def fetch_performance_stats(filters=None, auditor_user_id=None, supervisor_scope
         SELECT
             audit_findings.id AS finding_id,
             audit_findings.audit_id AS audit_id,
-            audit_findings.supervisor_name AS supervisor_name,
+            COALESCE(
+                NULLIF(TRIM(audits.technician_supervisor_snapshot), ''),
+                NULLIF(TRIM(technicians.supervisor_name), ''),
+                'Sin supervisor'
+            ) AS supervisor_label,
             audit_findings.finding_status AS finding_status,
             audit_findings.priority AS priority,
             audit_findings.created_at AS created_at,
@@ -8918,8 +8922,7 @@ def fetch_performance_stats(filters=None, auditor_user_id=None, supervisor_scope
             audit_findings.validation_status AS validation_status,
             audit_findings.effectiveness_status AS effectiveness_status,
             auditor_users.username AS auditor_username,
-            audits.auditor_name AS auditor_name,
-            owners.username AS owner_username
+            audits.auditor_name AS auditor_name
         FROM audit_findings
         INNER JOIN audits ON audits.id = audit_findings.audit_id
         INNER JOIN audit_items ON audit_items.id = audit_findings.audit_item_id
@@ -9007,7 +9010,7 @@ def fetch_performance_stats(filters=None, auditor_user_id=None, supervisor_scope
     all_resolution = []
 
     for row in finding_rows:
-        person = (row["owner_username"] or row["supervisor_name"] or "").strip() or "Sin asignar"
+        person = (row["supervisor_label"] or "").strip() or "Sin supervisor"
         entry = supervisor_map.setdefault(person, _empty_supervisor(person))
         entry["assigned"] += 1
 
@@ -9045,7 +9048,7 @@ def fetch_performance_stats(filters=None, auditor_user_id=None, supervisor_scope
             entry["reopened"] += 1
         if status == "cerrado_definitivo":
             entry["closed"] += 1
-        if (row["validation_status"] or "").strip().lower() == "validado":
+        if (row["validation_status"] or "").strip().lower() == "validado" or status == "validado":
             entry["validated"] += 1
 
         if responded_dt and resolved_dt:

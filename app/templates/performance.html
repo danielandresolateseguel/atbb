@@ -2,10 +2,6 @@
 
 {% block title %}Desempeño{% endblock %}
 
-{% block extra_head %}
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
-{% endblock %}
-
 {% block content %}
 <section class="section-heading">
     <div>
@@ -201,9 +197,17 @@
 <script id="perf-data" type="application/json">{{ perf|tojson }}</script>
 <script>
     (function () {
+        function loadScript(src, onDone) {
+            var script = document.createElement("script");
+            script.src = src;
+            script.onload = function () { onDone(true); };
+            script.onerror = function () { onDone(false); };
+            document.head.appendChild(script);
+        }
+
         function render() {
             const node = document.getElementById("perf-data");
-            if (!node || typeof Chart === "undefined") {
+            if (!node || typeof window.Chart === "undefined") {
                 return;
             }
             const data = JSON.parse(node.textContent || "{}");
@@ -302,10 +306,25 @@
             }
         }
 
+        function ensureChart(done) {
+            if (typeof window.Chart !== "undefined") { done(); return; }
+            loadScript("{{ url_for('static', filename='vendor/chart.umd.min.js') }}", function (ok) {
+                if (ok && typeof window.Chart !== "undefined") { done(); return; }
+                loadScript("https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js", function () { done(); });
+            });
+        }
+
+        function boot() {
+            ensureChart(function () {
+                if (typeof window.Chart === "undefined") { return; }
+                render();
+            });
+        }
+
         if (document.readyState === "loading") {
-            document.addEventListener("DOMContentLoaded", render);
+            document.addEventListener("DOMContentLoaded", boot);
         } else {
-            render();
+            boot();
         }
     }());
 </script>
