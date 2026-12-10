@@ -71,6 +71,36 @@ TREATMENT_REASON_OPTIONS = [
 TREATMENT_REASON_LABELS = {value: label for value, label in TREATMENT_REASON_OPTIONS}
 
 
+# Plantillas de respuesta para agilizar la gestion del supervisor.
+# Cada entrada tiene un label corto (boton) y el texto completo que se inserta.
+FINDING_RESPONSE_TEMPLATES = {
+    "response_notes": [
+        {"label": "Contacto con el tecnico", "text": "Se toma contacto con el tecnico y se coordina la correccion del hallazgo."},
+        {"label": "Solicita documentacion", "text": "Se solicita al tecnico la documentacion y evidencia faltante para el cierre del hallazgo."},
+        {"label": "Gestion de materiales", "text": "Se gestiona con el area correspondiente la provision de los materiales necesarios para la correccion."},
+        {"label": "Reprograma visita", "text": "Se reprograma la visita tecnica para subsanar el hallazgo."},
+    ],
+    "treatment_next_step": [
+        {"label": "Coordina visita", "text": "Coordinar visita del tecnico para corregir el hallazgo."},
+        {"label": "Solicita evidencia", "text": "Solicitar al tecnico la evidencia de la correccion realizada."},
+        {"label": "Espera proveedor", "text": "Esperar respuesta del proveedor y confirmar fecha de reposicion de materiales."},
+        {"label": "Verifica en auditoria", "text": "Verificar en la proxima auditoria que el hallazgo quedo resuelto."},
+    ],
+    "treatment_note": [
+        {"label": "Correccion confirmada", "text": "Se contacto al tecnico y confirmo la correccion del hallazgo."},
+        {"label": "Evidencia recibida", "text": "Se recibio la evidencia de la correccion realizada por el tecnico."},
+        {"label": "Tarea reprogramada", "text": "Se reprogramo la tarea para la proxima semana."},
+        {"label": "Entrega confirmada", "text": "El proveedor confirmo la entrega de los materiales."},
+        {"label": "Sin novedades", "text": "Sin novedades: se reitera el pedido al responsable."},
+    ],
+    "closure_criteria": [
+        {"label": "Correccion con evidencia", "text": "El tecnico corrigio el hallazgo y se adjunto la evidencia fotografica correspondiente."},
+        {"label": "Verificacion en campo", "text": "Se verifico en campo que la observacion quedo subsanada segun lo requerido."},
+        {"label": "Documentacion validada", "text": "Se valido la documentacion y la evidencia de la correccion realizada."},
+    ],
+}
+
+
 AUDIT_SCOPE_OFFICIAL = "oficial"
 AUDIT_SCOPE_TESTING = "pruebas"
 
@@ -8688,6 +8718,23 @@ def _build_findings_where_sql(filters=None, auditor_user_id=None, supervisor_sco
             where_clauses.append("(audit_findings.updated_at AT TIME ZONE 'UTC')::date <= ?::date")
         else:
             where_clauses.append("date(audit_findings.updated_at) <= date(?)")
+        params.append(cutoff_iso)
+    elif quick_filter == "my_day":
+        cutoff_iso = _treatment_update_cutoff_in_app_tz(_treatment_update_alert_window_days()).isoformat()
+        stale_expr = (
+            "(audit_findings.updated_at AT TIME ZONE 'UTC')::date <= ?::date"
+            if is_postgres()
+            else "date(audit_findings.updated_at) <= date(?)"
+        )
+        where_clauses.append(
+            "("
+            "audit_findings.finding_status = 'reabierto' "
+            "OR audit_findings.finding_status = 'nuevo' "
+            f"OR (audit_findings.finding_status = 'respondido' AND {stale_expr}) "
+            "OR (audit_findings.finding_status = 'resuelto' "
+            "AND COALESCE(audit_findings.validation_status, '') != 'validado')"
+            ")"
+        )
         params.append(cutoff_iso)
 
     where_sql = ""

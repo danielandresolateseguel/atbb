@@ -56,14 +56,14 @@
     <div>
         <p class="eyebrow">Seguimiento</p>
         <h2>{% if is_supervisor %}Mi bandeja de hallazgos{% else %}Hallazgos{% endif %}</h2>
-        {% if is_supervisor and effective_sort == 'urgency' %}
-            <p class="findings-heading-note">Ordenados por urgencia: primero lo que necesita acción hoy.</p>
+        {% if is_supervisor and filters.quick_filter == 'my_day' %}
+            <p class="findings-heading-note">Solo lo que necesita acción hoy, ordenado por urgencia.</p>
         {% endif %}
     </div>
     {% if is_supervisor %}
         <div class="filter-actions">
-            <a class="button {% if effective_sort == 'urgency' %}button-primary{% else %}button-secondary{% endif %}"
-               href="{{ findings_url({'sort': 'urgency', 'dir': 'asc', 'quick_filter': '', 'page': 1}) }}">Mi día</a>
+            <a class="button {% if filters.quick_filter == 'my_day' %}button-primary{% else %}button-secondary{% endif %}"
+               href="{{ findings_url({'quick_filter': 'my_day', 'sort': 'urgency', 'dir': 'asc', 'page': 1}) }}">Mi día{% if my_day_count %} ({{ my_day_count }}){% endif %}</a>
         </div>
     {% endif %}
 </section>
@@ -266,7 +266,7 @@
             <span class="metric-pill metric-neutral">Página {{ page }} de {{ page_count }}</span>
             <span class="metric-pill metric-neutral">Mostrando {{ findings|length }} de {{ findings_total }}</span>
             {% if filters.quick_filter %}
-                <span class="metric-pill metric-warning">Filtro rápido activo</span>
+                <span class="metric-pill metric-warning">{% if filters.quick_filter == 'my_day' %}Mi día activo{% else %}Filtro rápido activo{% endif %}</span>
             {% endif %}
         </div>
     </div>

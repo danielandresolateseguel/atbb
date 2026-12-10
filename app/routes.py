@@ -76,6 +76,7 @@ from app.models import (
     fetch_finding_detail,
     fetch_finding_events,
     TREATMENT_REASON_OPTIONS,
+    FINDING_RESPONSE_TEMPLATES,
     add_finding_treatment_update,
     fetch_audit_items,
     fetch_audit_supply_requests,
@@ -7545,7 +7546,7 @@ def findings_list():
     fetch_filters = dict(filters)
     effective_sort = filters["sort"]
     effective_dir = filters["dir"]
-    if is_supervisor() and not effective_sort and not filters["quick_filter"]:
+    if is_supervisor() and not effective_sort and filters["quick_filter"] in ("", "my_day"):
         effective_sort = "urgency"
         effective_dir = "asc"
     fetch_filters["sort"] = effective_sort
@@ -7584,6 +7585,12 @@ def findings_list():
         supervisor_scope_names=supervisor_scope_names,
     )
     filter_active = any(filters.values())
+    my_day_count = (
+        finding_stats.get("reopened_count", 0)
+        + finding_stats.get("stale_treatment_count", 0)
+        + finding_stats.get("pending_validation_count", 0)
+        + finding_stats.get("new_count", 0)
+    )
     has_prev_page = page > 1
     has_next_page = (offset + page_size) < findings_total
 
@@ -7757,7 +7764,7 @@ def findings_list():
         quick_filter_cards=quick_filter_cards,
         quick_filter_urls=quick_filter_urls,
         filters=filters,
-        effective_sort=fetch_filters["sort"],
+        my_day_count=my_day_count,
         filter_active=filter_active,
         mobile_units=mobile_units,
         location_options=location_options,
@@ -8143,6 +8150,7 @@ def finding_detail(finding_id):
         finding=finding,
         finding_events=finding_events,
         treatment_reason_options=TREATMENT_REASON_OPTIONS,
+        response_templates=FINDING_RESPONSE_TEMPLATES,
         return_to=return_to,
     )
 
