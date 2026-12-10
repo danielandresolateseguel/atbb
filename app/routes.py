@@ -72,11 +72,11 @@ from app.models import (
     fetch_finding_stats,
     fetch_finding_status_breakdown,
     fetch_performance_stats,
+    fetch_technician_coverage_stats,
     fetch_effectiveness_alerts,
     fetch_finding_detail,
     fetch_finding_events,
     TREATMENT_REASON_OPTIONS,
-    FINDING_RESPONSE_TEMPLATES,
     add_finding_treatment_update,
     fetch_audit_items,
     fetch_audit_supply_requests,
@@ -7090,11 +7090,13 @@ def performance():
     }
 
     perf = fetch_performance_stats(filters, auditor_user_id=auditor_user_id)
+    coverage = fetch_technician_coverage_stats(auditor_user_id=auditor_user_id)
 
     return render_template(
         "performance.html",
         filters=filters,
         perf=perf,
+        coverage=coverage,
     )
 
 
@@ -8150,7 +8152,6 @@ def finding_detail(finding_id):
         finding=finding,
         finding_events=finding_events,
         treatment_reason_options=TREATMENT_REASON_OPTIONS,
-        response_templates=FINDING_RESPONSE_TEMPLATES,
         return_to=return_to,
     )
 

@@ -101,6 +101,84 @@
     </section>
 </div>
 
+<section class="card">
+    <div class="section-heading">
+        <div>
+            <p class="eyebrow">{% if coverage.scope == 'auditor' %}Mi cobertura{% else %}Cobertura{% endif %}</p>
+            <h3>Prioridad de auditoría por técnico</h3>
+        </div>
+    </div>
+
+    <section class="stats-grid">
+        <article class="card stat-card">
+            <span class="stat-label">{% if coverage.scope == 'auditor' %}Técnicos en mi cartera{% else %}Técnicos activos{% endif %}</span>
+            <strong class="stat-value">{{ coverage.summary.total_technicians }}</strong>
+        </article>
+        {% if coverage.scope != 'auditor' %}
+            <article class="card stat-card">
+                <span class="stat-label">Nunca auditados</span>
+                <strong class="stat-value">{{ coverage.summary.never_audited }}</strong>
+            </article>
+        {% endif %}
+        <article class="card stat-card">
+            <span class="stat-label">Sin auditar +{{ coverage.summary.threshold_days }}d</span>
+            <strong class="stat-value">{{ coverage.summary.over_threshold }}</strong>
+        </article>
+        <article class="card stat-card">
+            <span class="stat-label">Prom. días sin auditar</span>
+            <strong class="stat-value">{% if coverage.summary.avg_days_since_audit is not none %}{{ coverage.summary.avg_days_since_audit }} d{% else %}—{% endif %}</strong>
+        </article>
+    </section>
+
+    <div style="position:relative;height:260px;">
+        <canvas id="chart_coverage"></canvas>
+    </div>
+
+    {% if coverage.technicians %}
+        <div class="table-wrap" style="margin-top:16px;">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Prioridad</th>
+                        <th>Técnico</th>
+                        <th>Móvil</th>
+                        <th>Supervisor</th>
+                        <th>Última auditoría</th>
+                        <th>Días</th>
+                        <th>Último resultado</th>
+                        <th>Auditorías</th>
+                        <th>NC</th>
+                        <th>Tasa NC</th>
+                        <th>Motivo</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in coverage.technicians[:100] %}
+                        <tr>
+                            <td><span class="metric-pill {% if row.priority_tone == 'danger' %}metric-danger{% elif row.priority_tone == 'warning' %}metric-warning{% elif row.priority_tone == 'ok' %}metric-ok{% else %}metric-neutral{% endif %}">{{ row.priority_label }}</span></td>
+                            <td>{{ row.name }}</td>
+                            <td>{{ row.employee_code or '—' }}</td>
+                            <td>{{ row.supervisor_label }}</td>
+                            <td>{{ row.last_audit_date or '—' }}</td>
+                            <td>{% if row.days_since is not none %}{{ row.days_since }}{% else %}—{% endif %}</td>
+                            <td>{{ row.last_audit_result or '—' }}</td>
+                            <td>{{ row.audits_count }}</td>
+                            <td>{{ row.nc_count }}</td>
+                            <td>{{ row.nc_rate }}%</td>
+                            <td>{{ row.reason }}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% if coverage.technicians|length > 100 %}
+            <p style="margin-top:8px;color:#64748b;font-size:13px;">Mostrando los 100 técnicos más prioritarios de {{ coverage.summary.total_technicians }} en total.</p>
+        {% endif %}
+    {% else %}
+        <p class="empty-state">No hay técnicos para mostrar.</p>
+    {% endif %}
+</section>
+
 <section class="card table-card">
     <div class="section-heading">
         <div>
@@ -195,6 +273,7 @@
 </section>
 
 <script id="perf-data" type="application/json">{{ perf|tojson }}</script>
+<script id="coverage-data" type="application/json">{{ coverage|tojson }}</script>
 <script>
     (function () {
         function loadScript(src, onDone) {
@@ -301,6 +380,30 @@
                     options: {
                         responsive: true,
                         maintainAspectRatio: false
+                    }
+                });
+            }
+
+            const coverageNode = document.getElementById("coverage-data");
+            const coverage = coverageNode ? JSON.parse(coverageNode.textContent || "{}") : {};
+            const coverageCanvas = document.getElementById("chart_coverage");
+            if (coverageCanvas) {
+                const buckets = coverage.buckets || [];
+                new Chart(coverageCanvas, {
+                    type: "bar",
+                    data: {
+                        labels: buckets.map(function (row) { return row.label; }),
+                        datasets: [{
+                            label: "Técnicos",
+                            data: buckets.map(function (row) { return row.count; }),
+                            backgroundColor: [accentSoft, warn, "#fb923c", danger, "#64748b"]
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: { legend: { display: false } },
+                        scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }
                     }
                 });
             }

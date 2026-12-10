@@ -3,17 +3,6 @@
 {% block title %}Hallazgo {{ finding["id"] }}{% endblock %}
 
 {% block content %}
-{% macro template_chips(target_id, key) %}
-    {% set items = response_templates.get(key) if response_templates else none %}
-    {% if items %}
-        <div class="template-chips">
-            <span class="template-chips-label">Plantillas</span>
-            {% for item in items %}
-                <button type="button" class="template-chip" data-template-target="{{ target_id }}" data-template-text="{{ item['text'] }}">{{ item['label'] }}</button>
-            {% endfor %}
-        </div>
-    {% endif %}
-{% endmacro %}
 <div class="finding-detail-page">
 <section class="hero">
     <div>
@@ -301,13 +290,11 @@
             </label>
             <label>
                 <span>Gestión inicial del supervisor</span>
-                {{ template_chips("finding-response-notes", "response_notes") }}
-                <textarea id="finding-response-notes" name="response_notes" rows="4" required>{{ finding["response_notes"] or "" }}</textarea>
+                <textarea name="response_notes" rows="4" required>{{ finding["response_notes"] or "" }}</textarea>
             </label>
             <label>
                 <span>Próximo paso</span>
-                {{ template_chips("finding-treatment-next-step-new", "treatment_next_step") }}
-                <textarea id="finding-treatment-next-step-new" name="treatment_next_step" rows="3" required>{{ finding["treatment_next_step"] or "" }}</textarea>
+                <textarea name="treatment_next_step" rows="3" required>{{ finding["treatment_next_step"] or "" }}</textarea>
             </label>
             <button class="button button-primary finding-form-wide" type="submit">Guardar gestión inicial</button>
         </form>
@@ -345,13 +332,11 @@
                     </label>
                     <label>
                         <span>Novedad</span>
-                        {{ template_chips("finding-treatment-note", "treatment_note") }}
-                        <textarea id="finding-treatment-note" name="treatment_note" rows="2" required placeholder="Ingresar nueva novedad"></textarea>
+                        <textarea name="treatment_note" rows="2" required placeholder="Ingresar nueva novedad"></textarea>
                     </label>
                     <label>
                         <span>Próximo paso</span>
-                        {{ template_chips("finding-treatment-next-step", "treatment_next_step") }}
-                        <textarea id="finding-treatment-next-step" name="treatment_next_step" rows="2" required placeholder="Definir el siguiente paso"></textarea>
+                        <textarea name="treatment_next_step" rows="2" required placeholder="Definir el siguiente paso"></textarea>
                     </label>
                     <button class="button button-primary finding-form-wide" type="submit">Guardar novedad</button>
                 </form>
@@ -384,13 +369,11 @@
                         </label>
                         <label>
                             <span>Criterio de cierre</span>
-                            {{ template_chips("finding-closure-criteria", "closure_criteria") }}
-                            <textarea id="finding-closure-criteria" name="closure_criteria" rows="3" required placeholder="Explicar como se corrigio el hallazgo"></textarea>
+                            <textarea name="closure_criteria" rows="3" required placeholder="Explicar como se corrigio el hallazgo"></textarea>
                         </label>
                         <label>
                             <span>Observación final de cierre</span>
-                            {{ template_chips("finding-closure-note", "treatment_note") }}
-                            <textarea id="finding-closure-note" name="treatment_note" rows="3" placeholder="Detalle final de la gestion antes de pasar a CER-PVE"></textarea>
+                            <textarea name="treatment_note" rows="3" placeholder="Detalle final de la gestion antes de pasar a CER-PVE"></textarea>
                         </label>
                         <button class="button button-primary finding-form-wide" type="submit">Guardar cierre CER-PVE</button>
                     </form>
@@ -502,52 +485,4 @@
     </section>
 {% endif %}
 </div>
-
-<style>
-    .template-chips {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 6px;
-        margin: 4px 0 6px;
-    }
-    .template-chips-label {
-        font-size: 0.72rem;
-        text-transform: uppercase;
-        letter-spacing: 0.04em;
-        color: #6B7280;
-        font-weight: 600;
-    }
-    .template-chip {
-        border: 1px solid #BFDBFE;
-        background: #EFF6FF;
-        color: #1D4ED8;
-        border-radius: 999px;
-        padding: 3px 10px;
-        font-size: 0.75rem;
-        line-height: 1.3;
-        cursor: pointer;
-        font-weight: 600;
-    }
-    .template-chip:hover {
-        background: #DBEAFE;
-        border-color: #93C5FD;
-    }
-</style>
-
-<script>
-    (function () {
-        document.querySelectorAll("[data-template-target]").forEach(function (chip) {
-            chip.addEventListener("click", function () {
-                var target = document.getElementById(chip.getAttribute("data-template-target"));
-                if (!target) { return; }
-                var text = chip.getAttribute("data-template-text") || "";
-                var current = (target.value || "").trim();
-                target.value = current ? current + "\n" + text : text;
-                target.dispatchEvent(new Event("input", { bubbles: true }));
-                target.focus();
-            });
-        });
-    })();
-</script>
 {% endblock %}

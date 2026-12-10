@@ -71,36 +71,6 @@ TREATMENT_REASON_OPTIONS = [
 TREATMENT_REASON_LABELS = {value: label for value, label in TREATMENT_REASON_OPTIONS}
 
 
-# Plantillas de respuesta para agilizar la gestion del supervisor.
-# Cada entrada tiene un label corto (boton) y el texto completo que se inserta.
-FINDING_RESPONSE_TEMPLATES = {
-    "response_notes": [
-        {"label": "Contacto con el tecnico", "text": "Se toma contacto con el tecnico y se coordina la correccion del hallazgo."},
-        {"label": "Solicita documentacion", "text": "Se solicita al tecnico la documentacion y evidencia faltante para el cierre del hallazgo."},
-        {"label": "Gestion de materiales", "text": "Se gestiona con el area correspondiente la provision de los materiales necesarios para la correccion."},
-        {"label": "Reprograma visita", "text": "Se reprograma la visita tecnica para subsanar el hallazgo."},
-    ],
-    "treatment_next_step": [
-        {"label": "Coordina visita", "text": "Coordinar visita del tecnico para corregir el hallazgo."},
-        {"label": "Solicita evidencia", "text": "Solicitar al tecnico la evidencia de la correccion realizada."},
-        {"label": "Espera proveedor", "text": "Esperar respuesta del proveedor y confirmar fecha de reposicion de materiales."},
-        {"label": "Verifica en auditoria", "text": "Verificar en la proxima auditoria que el hallazgo quedo resuelto."},
-    ],
-    "treatment_note": [
-        {"label": "Correccion confirmada", "text": "Se contacto al tecnico y confirmo la correccion del hallazgo."},
-        {"label": "Evidencia recibida", "text": "Se recibio la evidencia de la correccion realizada por el tecnico."},
-        {"label": "Tarea reprogramada", "text": "Se reprogramo la tarea para la proxima semana."},
-        {"label": "Entrega confirmada", "text": "El proveedor confirmo la entrega de los materiales."},
-        {"label": "Sin novedades", "text": "Sin novedades: se reitera el pedido al responsable."},
-    ],
-    "closure_criteria": [
-        {"label": "Correccion con evidencia", "text": "El tecnico corrigio el hallazgo y se adjunto la evidencia fotografica correspondiente."},
-        {"label": "Verificacion en campo", "text": "Se verifico en campo que la observacion quedo subsanada segun lo requerido."},
-        {"label": "Documentacion validada", "text": "Se valido la documentacion y la evidencia de la correccion realizada."},
-    ],
-}
-
-
 AUDIT_SCOPE_OFFICIAL = "oficial"
 AUDIT_SCOPE_TESTING = "pruebas"
 
@@ -9176,6 +9146,196 @@ def fetch_performance_stats(filters=None, auditor_user_id=None, supervisor_scope
         "supervisors": supervisors,
         "trend": trend,
         "status_breakdown": status_breakdown,
+    }
+
+
+def _technician_coverage_bucket(days_since):
+    if days_since is None:
+        return "never"
+    if days_since <= 30:
+        return "0-30"
+    if days_since <= 60:
+        return "31-60"
+    if days_since <= 90:
+        return "61-90"
+    return "90+"
+
+
+def fetch_technician_coverage_stats(auditor_user_id=None, threshold_days=90):
+    """Cobertura y prioridad de auditoría por técnico.
+
+    Para el rol auditor el universo son los técnicos activos que ese auditor ya auditó
+    alguna vez (coherente con "técnico que ya vi y no vuelvo a ver hace tiempo").
+    Para roles globales (admin/gerente) el universo son todos los técnicos activos.
+    Los cálculos de antigüedad se hacen en Python para ser consistentes entre dialectos.
+    """
+    today = _today_in_app_tz()
+    threshold_days = int(threshold_days or 90)
+    scope = "auditor" if auditor_user_id is not None else "global"
+
+    visibility = []
+    visibility_params = []
+    append_audit_visibility_filters(visibility, visibility_params)
+    if auditor_user_id is not None:
+        visibility.append("audits.auditor_user_id = ?")
+        visibility_params.append(auditor_user_id)
+
+    audit_join = "audits.technician_id = technicians.id"
+    if visibility:
+        audit_join += " AND " + " AND ".join(visibility)
+
+    having_sql = "HAVING COUNT(DISTINCT audits.id) > 0" if auditor_user_id is not None else ""
+
+    rows = get_db().execute(
+        f"""
+        SELECT
+            technicians.id AS technician_id,
+            technicians.name AS name,
+            technicians.employee_code AS employee_code,
+            COALESCE(NULLIF(TRIM(technicians.supervisor_name), ''), 'Sin supervisor') AS supervisor_label,
+            MAX(audits.audit_date) AS last_audit_date,
+            COUNT(DISTINCT audits.id) AS audits_count,
+            COUNT(audit_items.id) AS items_count,
+            SUM(CASE WHEN audit_items.status IN ('no_cumple', 'nc_menor', 'nc_mayor') THEN 1 ELSE 0 END) AS nc_count,
+            SUM(CASE WHEN audit_items.status = 'nc_mayor' THEN 1 ELSE 0 END) AS critical_count
+        FROM technicians
+        LEFT JOIN audits ON {audit_join}
+        LEFT JOIN audit_items ON audit_items.audit_id = audits.id
+        WHERE COALESCE(technicians.is_active, 1) = 1
+        GROUP BY technicians.id
+        {having_sql}
+        """,
+        tuple(visibility_params),
+    ).fetchall()
+
+    # Último resultado por técnico (estado de la auditoría más reciente en el alcance).
+    detail_where = []
+    detail_params = []
+    append_audit_visibility_filters(detail_where, detail_params)
+    if auditor_user_id is not None:
+        detail_where.append("audits.auditor_user_id = ?")
+        detail_params.append(auditor_user_id)
+    detail_where_sql = ("WHERE " + " AND ".join(detail_where)) if detail_where else ""
+    detail_rows = get_db().execute(
+        f"""
+        SELECT
+            audits.technician_id AS technician_id,
+            audits.audit_date AS audit_date,
+            audits.result_status AS result_status
+        FROM audits
+        {detail_where_sql}
+        """,
+        tuple(detail_params),
+    ).fetchall()
+
+    last_result = {}
+    for row in detail_rows:
+        technician_id = row["technician_id"]
+        if technician_id is None:
+            continue
+        audit_date = (row["audit_date"] or "").strip()
+        previous = last_result.get(technician_id)
+        if previous is None or audit_date > previous[0]:
+            last_result[technician_id] = (audit_date, row["result_status"])
+
+    technicians = []
+    bucket_counts = {"0-30": 0, "31-60": 0, "61-90": 0, "90+": 0, "never": 0}
+    aging_values = []
+    never_audited = 0
+    over_threshold = 0
+
+    for row in rows:
+        technician_id = row["technician_id"]
+        last_audit_date = (row["last_audit_date"] or "").strip() or None
+        days_since = None
+        if last_audit_date:
+            try:
+                last_dt = datetime.strptime(last_audit_date[:10], "%Y-%m-%d").date()
+                days_since = max(0, (today - last_dt).days)
+            except ValueError:
+                days_since = None
+
+        items_count = int(row["items_count"] or 0)
+        nc_count = int(row["nc_count"] or 0)
+        critical_count = int(row["critical_count"] or 0)
+        nc_rate = round((nc_count / items_count) * 100) if items_count else 0
+
+        bucket = _technician_coverage_bucket(days_since)
+        bucket_counts[bucket] += 1
+
+        if days_since is None:
+            never_audited += 1
+            priority_label, priority_tone, rank = "Sin auditar", "danger", 0
+            reason = "Nunca auditado"
+        else:
+            aging_values.append(days_since)
+            if days_since > threshold_days:
+                over_threshold += 1
+                priority_label, priority_tone, rank = "Urgente", "danger", 1
+            elif days_since > 60:
+                priority_label, priority_tone, rank = "Alta", "warning", 2
+            elif days_since > 30:
+                priority_label, priority_tone, rank = "Media", "neutral", 3
+            else:
+                priority_label, priority_tone, rank = "Al día", "ok", 4
+            reason = f"{days_since} días sin auditar"
+        if critical_count:
+            reason = f"{reason} · {critical_count} crítica(s) previa(s)"
+
+        last_entry = last_result.get(technician_id)
+        technicians.append(
+            {
+                "technician_id": technician_id,
+                "name": (row["name"] or "").strip() or "—",
+                "employee_code": (row["employee_code"] or "").strip(),
+                "supervisor_label": (row["supervisor_label"] or "").strip() or "Sin supervisor",
+                "last_audit_date": last_audit_date,
+                "days_since": days_since,
+                "last_audit_result": last_entry[1] if last_entry else None,
+                "audits_count": int(row["audits_count"] or 0),
+                "nc_count": nc_count,
+                "critical_count": critical_count,
+                "nc_rate": nc_rate,
+                "priority_label": priority_label,
+                "priority_tone": priority_tone,
+                "reason": reason,
+                "_rank": rank,
+            }
+        )
+
+    technicians.sort(
+        key=lambda item: (
+            item["_rank"],
+            -(item["days_since"] if item["days_since"] is not None else 9999),
+            -item["critical_count"],
+            -item["nc_rate"],
+            item["name"],
+        )
+    )
+    for item in technicians:
+        item.pop("_rank", None)
+
+    summary = {
+        "total_technicians": len(technicians),
+        "never_audited": never_audited,
+        "over_threshold": over_threshold,
+        "threshold_days": threshold_days,
+        "avg_days_since_audit": _avg_or_none(aging_values),
+    }
+
+    buckets = [
+        {"key": "0-30", "label": "0-30 días", "count": bucket_counts["0-30"]},
+        {"key": "31-60", "label": "31-60 días", "count": bucket_counts["31-60"]},
+        {"key": "61-90", "label": "61-90 días", "count": bucket_counts["61-90"]},
+        {"key": "90+", "label": "+90 días", "count": bucket_counts["90+"]},
+        {"key": "never", "label": "Nunca auditado", "count": bucket_counts["never"]},
+    ]
+
+    return {
+        "scope": scope,
+        "summary": summary,
+        "buckets": buckets,
+        "technicians": technicians,
     }
 
 
