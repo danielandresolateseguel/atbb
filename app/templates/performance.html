@@ -145,6 +145,7 @@
                         <th>Supervisor</th>
                         <th>Última auditoría</th>
                         <th>Días</th>
+                        {% if coverage.scope == 'auditor' %}<th>Última mía</th>{% endif %}
                         <th>Último resultado</th>
                         <th>Auditorías</th>
                         <th>NC</th>
@@ -161,6 +162,9 @@
                             <td>{{ row.supervisor_label }}</td>
                             <td>{{ row.last_audit_date or '—' }}</td>
                             <td>{% if row.days_since is not none %}{{ row.days_since }}{% else %}—{% endif %}</td>
+                            {% if coverage.scope == 'auditor' %}
+                                <td>{% if row.last_own_audit_date %}{{ row.last_own_audit_date }} ({{ row.days_since_own }} d){% else %}—{% endif %}</td>
+                            {% endif %}
                             <td>{{ row.last_audit_result or '—' }}</td>
                             <td>{{ row.audits_count }}</td>
                             <td>{{ row.nc_count }}</td>

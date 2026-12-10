@@ -9161,12 +9161,25 @@ def _technician_coverage_bucket(days_since):
     return "90+"
 
 
+def _days_since_date(date_str, today):
+    if not date_str:
+        return None
+    try:
+        parsed = datetime.strptime(date_str[:10], "%Y-%m-%d").date()
+    except (ValueError, TypeError):
+        return None
+    return max(0, (today - parsed).days)
+
+
 def fetch_technician_coverage_stats(auditor_user_id=None, threshold_days=90):
     """Cobertura y prioridad de auditoría por técnico.
 
-    Para el rol auditor el universo son los técnicos activos que ese auditor ya auditó
-    alguna vez (coherente con "técnico que ya vi y no vuelvo a ver hace tiempo").
-    Para roles globales (admin/gerente) el universo son todos los técnicos activos.
+    La antigüedad ("días sin auditar") y los indicadores de calidad se calculan SIEMPRE
+    sobre todas las auditorías oficiales (cualquier auditor), para reflejar cuándo fue
+    auditado el técnico por última vez y no solo por el auditor en sesión.
+
+    Para el rol auditor el universo (cartera) son los técnicos activos que ese auditor
+    auditó alguna vez; para roles globales (admin/gerente) son todos los técnicos activos.
     Los cálculos de antigüedad se hacen en Python para ser consistentes entre dialectos.
     """
     today = _today_in_app_tz()
@@ -9176,15 +9189,9 @@ def fetch_technician_coverage_stats(auditor_user_id=None, threshold_days=90):
     visibility = []
     visibility_params = []
     append_audit_visibility_filters(visibility, visibility_params)
-    if auditor_user_id is not None:
-        visibility.append("audits.auditor_user_id = ?")
-        visibility_params.append(auditor_user_id)
-
     audit_join = "audits.technician_id = technicians.id"
     if visibility:
         audit_join += " AND " + " AND ".join(visibility)
-
-    having_sql = "HAVING COUNT(DISTINCT audits.id) > 0" if auditor_user_id is not None else ""
 
     rows = get_db().execute(
         f"""
@@ -9203,18 +9210,32 @@ def fetch_technician_coverage_stats(auditor_user_id=None, threshold_days=90):
         LEFT JOIN audit_items ON audit_items.audit_id = audits.id
         WHERE COALESCE(technicians.is_active, 1) = 1
         GROUP BY technicians.id
-        {having_sql}
         """,
         tuple(visibility_params),
     ).fetchall()
 
-    # Último resultado por técnico (estado de la auditoría más reciente en el alcance).
+    # Cartera del auditor: técnicos que este auditor auditó alguna vez + su última fecha propia.
+    cartera_last_own = None
+    if auditor_user_id is not None:
+        cartera_where = []
+        cartera_params = [auditor_user_id]
+        append_audit_visibility_filters(cartera_where, cartera_params)
+        cartera_sql = (
+            "SELECT audits.technician_id AS technician_id, MAX(audits.audit_date) AS last_own_date "
+            "FROM audits WHERE audits.auditor_user_id = ?"
+        )
+        if cartera_where:
+            cartera_sql += " AND " + " AND ".join(cartera_where)
+        cartera_sql += " GROUP BY audits.technician_id"
+        cartera_last_own = {}
+        for row in get_db().execute(cartera_sql, tuple(cartera_params)).fetchall():
+            if row["technician_id"] is not None:
+                cartera_last_own[row["technician_id"]] = (row["last_own_date"] or "").strip() or None
+
+    # Último resultado por técnico (estado de la auditoría más reciente, de cualquier auditor).
     detail_where = []
     detail_params = []
     append_audit_visibility_filters(detail_where, detail_params)
-    if auditor_user_id is not None:
-        detail_where.append("audits.auditor_user_id = ?")
-        detail_params.append(auditor_user_id)
     detail_where_sql = ("WHERE " + " AND ".join(detail_where)) if detail_where else ""
     detail_rows = get_db().execute(
         f"""
@@ -9246,14 +9267,14 @@ def fetch_technician_coverage_stats(auditor_user_id=None, threshold_days=90):
 
     for row in rows:
         technician_id = row["technician_id"]
+        if cartera_last_own is not None and technician_id not in cartera_last_own:
+            continue
         last_audit_date = (row["last_audit_date"] or "").strip() or None
-        days_since = None
-        if last_audit_date:
-            try:
-                last_dt = datetime.strptime(last_audit_date[:10], "%Y-%m-%d").date()
-                days_since = max(0, (today - last_dt).days)
-            except ValueError:
-                days_since = None
+        days_since = _days_since_date(last_audit_date, today)
+        last_own_audit_date = (
+            cartera_last_own.get(technician_id) if cartera_last_own is not None else None
+        )
+        days_since_own = _days_since_date(last_own_audit_date, today)
 
         items_count = int(row["items_count"] or 0)
         nc_count = int(row["nc_count"] or 0)
@@ -9291,6 +9312,8 @@ def fetch_technician_coverage_stats(auditor_user_id=None, threshold_days=90):
                 "supervisor_label": (row["supervisor_label"] or "").strip() or "Sin supervisor",
                 "last_audit_date": last_audit_date,
                 "days_since": days_since,
+                "last_own_audit_date": last_own_audit_date,
+                "days_since_own": days_since_own,
                 "last_audit_result": last_entry[1] if last_entry else None,
                 "audits_count": int(row["audits_count"] or 0),
                 "nc_count": nc_count,
