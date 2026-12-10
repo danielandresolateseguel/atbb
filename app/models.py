@@ -9015,6 +9015,8 @@ def fetch_performance_stats(filters=None, auditor_user_id=None, supervisor_scope
         entry["assigned"] += 1
 
         status = (row["finding_status"] or "").strip().lower()
+        effectiveness = (row["effectiveness_status"] or "").strip().lower()
+        is_closed = status == "cerrado_definitivo" or effectiveness == "eficaz"
         status_counts[status] = status_counts.get(status, 0) + 1
 
         created_dt = _parse_finding_datetime(row["created_at"])
@@ -9046,7 +9048,7 @@ def fetch_performance_stats(filters=None, auditor_user_id=None, supervisor_scope
 
         if status == "reabierto":
             entry["reopened"] += 1
-        if status == "cerrado_definitivo":
+        if is_closed:
             entry["closed"] += 1
         if (row["validation_status"] or "").strip().lower() == "validado" or status == "validado":
             entry["validated"] += 1
@@ -9059,9 +9061,11 @@ def fetch_performance_stats(filters=None, auditor_user_id=None, supervisor_scope
         if created_dt:
             key = created_dt.strftime("%Y-%m")
             trend_created[key] = trend_created.get(key, 0) + 1
-        if resolved_dt:
-            key = resolved_dt.strftime("%Y-%m")
-            trend_closed[key] = trend_closed.get(key, 0) + 1
+        if is_closed:
+            closed_dt = resolved_dt or updated_dt
+            if closed_dt:
+                key = closed_dt.strftime("%Y-%m")
+                trend_closed[key] = trend_closed.get(key, 0) + 1
 
         auditor_person = (row["auditor_username"] or row["auditor_name"] or "").strip() or "Sin auditor"
         auditor_entry = auditor_map.setdefault(auditor_person, _empty_auditor(auditor_person))
