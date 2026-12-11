@@ -225,7 +225,7 @@
                         </tr>
                     </thead>
                     <tbody>
-                        {% for it in g.items %}
+                        {% for it in g["items"] %}
                         <tr>
                             <td>
                                 <span class="tbx-chip" style="background:#fee2e2;color:#991b1b;">{{ tipo_labels.get(it.tipo_diferencia, it.tipo_diferencia) }}</span>
