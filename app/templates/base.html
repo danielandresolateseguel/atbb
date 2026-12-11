@@ -62,6 +62,12 @@
     </script>
 </head>
 <body{% if page_class %} class="{{ page_class }}"{% endif %}>
+    <div class="page-loader" id="page-loader" aria-hidden="true">
+        <div class="page-loader__bar"></div>
+        <div class="page-loader__overlay">
+            <span class="page-loader__spinner" role="status" aria-label="Cargando"></span>
+        </div>
+    </div>
     {% macro nav_icon(name) -%}
         {% if name == "technician_dashboard" %}
             <svg class="nav-link-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -712,6 +718,86 @@
                     trigger
                 );
             });
+        }());
+    </script>
+
+    <script>
+        (function () {
+            const loader = document.getElementById("page-loader");
+            if (!loader) {
+                return;
+            }
+
+            let slowTimer = null;
+
+            function hideLoader() {
+                if (slowTimer) {
+                    clearTimeout(slowTimer);
+                    slowTimer = null;
+                }
+                loader.classList.remove("is-active", "is-slow");
+            }
+
+            function showLoader() {
+                loader.classList.add("is-active");
+                if (slowTimer) {
+                    clearTimeout(slowTimer);
+                }
+                // El overlay con spinner aparece recién si la carga supera los 400 ms.
+                slowTimer = setTimeout(function () {
+                    loader.classList.add("is-slow");
+                }, 400);
+            }
+
+            document.addEventListener("click", function (event) {
+                if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+                    return;
+                }
+                const link = event.target.closest("a");
+                if (!link) {
+                    return;
+                }
+                if (link.target && link.target !== "_self") {
+                    return;
+                }
+                if (link.hasAttribute("download") || link.dataset.loader === "off") {
+                    return;
+                }
+                const href = link.getAttribute("href") || "";
+                if (!href || href.charAt(0) === "#" || /^(javascript|mailto|tel):/i.test(href)) {
+                    return;
+                }
+                let target;
+                try {
+                    target = new URL(link.href, window.location.href);
+                } catch (e) {
+                    return;
+                }
+                if (target.origin !== window.location.origin) {
+                    return;
+                }
+                if (target.pathname === window.location.pathname && target.search === window.location.search) {
+                    return;
+                }
+                showLoader();
+            });
+
+            document.addEventListener("submit", function (event) {
+                const form = event.target;
+                if (!form || event.defaultPrevented) {
+                    return;
+                }
+                if (form.target && form.target !== "_self") {
+                    return;
+                }
+                if (form.dataset.loader === "off") {
+                    return;
+                }
+                showLoader();
+            });
+
+            window.addEventListener("pageshow", hideLoader);
+            window.addEventListener("load", hideLoader);
         }());
     </script>
 </body>

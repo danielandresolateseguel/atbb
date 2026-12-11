@@ -7084,9 +7084,20 @@ def performance():
     user = current_user()
     auditor_user_id = user["id"] if user and user.get("role") == "auditor" else None
 
+    from_date_arg = request.args.get("from_date")
+    to_date_arg = request.args.get("to_date")
+    if from_date_arg is None and to_date_arg is None:
+        # Primer acceso sin filtros: acotar a los últimos 90 días para acelerar la carga.
+        today = datetime.now()
+        try:
+            today = datetime.now(_app_timezone()).replace(tzinfo=None)
+        except Exception:
+            pass
+        from_date_arg = (today - timedelta(days=90)).strftime("%Y-%m-%d")
+
     filters = {
-        "from_date": request.args.get("from_date", "").strip(),
-        "to_date": request.args.get("to_date", "").strip(),
+        "from_date": (from_date_arg or "").strip(),
+        "to_date": (to_date_arg or "").strip(),
     }
 
     coverage_filters = {
