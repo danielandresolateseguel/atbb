@@ -7092,6 +7092,7 @@ def performance():
     coverage_filters = {
         "is_active": request.args.get("cov_active", "1").strip() or "1",
         "q": request.args.get("cov_q", "").strip(),
+        "bucket": request.args.get("cov_bucket", "").strip(),
         "page": request.args.get("cov_page", "1").strip() or "1",
         "page_size": request.args.get("cov_page_size", "20").strip() or "20",
     }

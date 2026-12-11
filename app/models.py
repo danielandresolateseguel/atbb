@@ -9193,6 +9193,7 @@ def fetch_technician_coverage_stats(auditor_user_id=None, threshold_days=90, fil
     filters = filters or {}
     is_active_filter = (filters.get("is_active") or "1").strip()
     search_term = (filters.get("q") or "").strip().upper()
+    bucket_filter = (filters.get("bucket") or "").strip()
     try:
         page = max(1, int(filters.get("page") or 1))
     except (TypeError, ValueError):
@@ -9256,18 +9257,27 @@ def fetch_technician_coverage_stats(auditor_user_id=None, threshold_days=90, fil
                 cartera_last_own[row["technician_id"]] = (row["last_own_date"] or "").strip() or None
 
     # Último resultado por técnico (estado de la auditoría más reciente, de cualquier auditor).
+    # Se resuelve en SQL con ROW_NUMBER (una fila por técnico) para no traer todo el histórico.
     detail_where = []
     detail_params = []
     append_audit_visibility_filters(detail_where, detail_params)
     detail_where_sql = ("WHERE " + " AND ".join(detail_where)) if detail_where else ""
     detail_rows = get_db().execute(
         f"""
-        SELECT
-            audits.technician_id AS technician_id,
-            audits.audit_date AS audit_date,
-            audits.result_status AS result_status
-        FROM audits
-        {detail_where_sql}
+        SELECT technician_id, audit_date, result_status
+        FROM (
+            SELECT
+                audits.technician_id AS technician_id,
+                audits.audit_date AS audit_date,
+                audits.result_status AS result_status,
+                ROW_NUMBER() OVER (
+                    PARTITION BY audits.technician_id
+                    ORDER BY audits.audit_date DESC, audits.id DESC
+                ) AS rn
+            FROM audits
+            {detail_where_sql}
+        ) ranked
+        WHERE rn = 1
         """,
         tuple(detail_params),
     ).fetchall()
@@ -9277,10 +9287,7 @@ def fetch_technician_coverage_stats(auditor_user_id=None, threshold_days=90, fil
         technician_id = row["technician_id"]
         if technician_id is None:
             continue
-        audit_date = (row["audit_date"] or "").strip()
-        previous = last_result.get(technician_id)
-        if previous is None or audit_date > previous[0]:
-            last_result[technician_id] = (audit_date, row["result_status"])
+        last_result[technician_id] = ((row["audit_date"] or "").strip(), row["result_status"])
 
     # Último QC por técnico (cualquier auditor, scope oficial).
     qc_where = []
@@ -9380,6 +9387,7 @@ def fetch_technician_coverage_stats(auditor_user_id=None, threshold_days=90, fil
                 "priority_label": priority_label,
                 "priority_tone": priority_tone,
                 "reason": reason,
+                "bucket": bucket,
                 "_rank": rank,
             }
         )
@@ -9413,12 +9421,14 @@ def fetch_technician_coverage_stats(auditor_user_id=None, threshold_days=90, fil
         {"key": "never", "label": "Nunca auditado", "count": bucket_counts["never"]},
     ]
 
-    # Listado: búsqueda (nombre o móvil) + paginación.
+    # Listado: filtro por tramo + búsqueda (nombre o móvil) + paginación.
     listed = technicians
+    if bucket_filter:
+        listed = [item for item in listed if item["bucket"] == bucket_filter]
     if search_term:
         listed = [
             item
-            for item in technicians
+            for item in listed
             if search_term in (item["name"] or "").upper()
             or search_term in (item["employee_code"] or "").upper()
         ]

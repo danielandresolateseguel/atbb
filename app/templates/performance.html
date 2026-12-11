@@ -4,7 +4,7 @@
 
 {% block content %}
 {% macro cov_page_url(target_page) -%}
-{{ url_for('main.performance', from_date=filters.from_date, to_date=filters.to_date, cov_active=coverage_filters.is_active, cov_q=coverage_filters.q, cov_page_size=coverage_filters.page_size, cov_page=target_page) }}
+{{ url_for('main.performance', from_date=filters.from_date, to_date=filters.to_date, cov_active=coverage_filters.is_active, cov_q=coverage_filters.q, cov_bucket=coverage_filters.bucket, cov_page_size=coverage_filters.page_size, cov_page=target_page) }}
 {%- endmacro %}
 <style>
     .pagination-row {
@@ -160,6 +160,7 @@
     <form class="filter-grid audit-filters" method="get" action="{{ url_for('main.performance') }}">
         <input type="hidden" name="from_date" value="{{ filters.from_date }}">
         <input type="hidden" name="to_date" value="{{ filters.to_date }}">
+        <input type="hidden" name="cov_bucket" value="{{ coverage_filters.bucket }}">
         <label>
             <span>Estado</span>
             <select name="cov_active">
@@ -170,7 +171,7 @@
         </label>
         <label>
             <span>Buscar (nombre o móvil)</span>
-            <input type="search" name="cov_q" value="{{ coverage_filters.q }}" placeholder="Nombre o móvil">
+            <input type="text" name="cov_q" value="{{ coverage_filters.q }}" placeholder="Nombre o móvil">
         </label>
         <label>
             <span>Filas por página</span>
@@ -210,6 +211,16 @@
     <div style="position:relative;height:260px;">
         <canvas id="chart_coverage"></canvas>
     </div>
+
+    {% set bucket_labels = {'0-30': '0-30 días', '31-60': '31-60 días', '61-90': '61-90 días', '90+': '+90 días', 'never': 'Nunca auditado'} %}
+    {% if coverage_filters.bucket %}
+        <p style="margin:10px 0 0;font-size:13px;color:#334155;">
+            Filtrando por tramo: <strong>{{ bucket_labels.get(coverage_filters.bucket, coverage_filters.bucket) }}</strong>
+            · <a href="{{ url_for('main.performance', from_date=filters.from_date, to_date=filters.to_date, cov_active=coverage_filters.is_active, cov_q=coverage_filters.q, cov_page_size=coverage_filters.page_size) }}">Quitar filtro</a>
+        </p>
+    {% else %}
+        <p style="margin:10px 0 0;font-size:13px;color:#64748b;">Tip: hacé clic en una barra del gráfico para filtrar el listado por ese tramo.</p>
+    {% endif %}
 
     {% if coverage.technicians %}
         <div class="table-wrap" style="margin-top:16px;">
@@ -492,7 +503,7 @@
             const coverageCanvas = document.getElementById("chart_coverage");
             if (coverageCanvas) {
                 const buckets = coverage.buckets || [];
-                new Chart(coverageCanvas, {
+                const coverageChart = new Chart(coverageCanvas, {
                     type: "bar",
                     data: {
                         labels: buckets.map(function (row) { return row.label; }),
@@ -506,9 +517,26 @@
                         responsive: true,
                         maintainAspectRatio: false,
                         plugins: { legend: { display: false } },
-                        scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }
+                        scales: { y: { beginAtZero: true, ticks: { precision: 0 } } },
+                        onHover: function (event, elements) {
+                            event.native.target.style.cursor = elements.length ? "pointer" : "default";
+                        },
+                        onClick: function (event, elements) {
+                            if (!elements.length) { return; }
+                            const bucket = buckets[elements[0].index];
+                            if (!bucket || !bucket.key) { return; }
+                            const url = new URL(window.location.href);
+                            if (url.searchParams.get("cov_bucket") === bucket.key) {
+                                url.searchParams.delete("cov_bucket");
+                            } else {
+                                url.searchParams.set("cov_bucket", bucket.key);
+                                url.searchParams.delete("cov_page");
+                            }
+                            window.location.href = url.toString();
+                        }
                     }
                 });
+                coverageChart.canvas.style.cursor = "pointer";
             }
         }
 
