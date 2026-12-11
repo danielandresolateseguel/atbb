@@ -67,6 +67,7 @@
             Si volvés a subir la misma fecha, reemplaza la comparativa anterior.
         </div>
         <form method="POST" action="{{ url_for('main.si_comparativa_cargar') }}"
+              enctype="multipart/form-data"
               style="display:grid;grid-template-columns:200px 1fr auto;gap:12px;align-items:end;">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <div>
@@ -106,7 +107,7 @@
     </form>
     {% endif %}
 
-    {% if comp_date %}
+    {% if has_comparison %}
     {# KPIs #}
     {% set por_tipo = summary.por_tipo or {} %}
     <div class="tbx-stats-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:18px;">

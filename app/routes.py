@@ -12607,6 +12607,8 @@ def si_comparativa():
     comp_date = (request.args.get("comp_date") or "").strip() or None
     if not comp_date and dates:
         comp_date = dates[0]["comp_date"]
+    # Solo mostramos KPIs/listado si hay una comparativa guardada para esa fecha.
+    has_comparison = bool(comp_date) and any(d.get("comp_date") == comp_date for d in dates)
 
     q = (request.args.get("q") or "").strip() or None
     centro = (request.args.get("centro") or "").strip() or None
@@ -12631,6 +12633,7 @@ def si_comparativa():
         "si_comparativa.html",
         dates=dates,
         comp_date=comp_date or "",
+        has_comparison=has_comparison,
         summary=summary,
         rows=data["rows"],
         total=data["total"],
