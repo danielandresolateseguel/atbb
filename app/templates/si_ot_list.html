@@ -71,6 +71,13 @@
             <div style="font-size:26px;font-weight:800;color:#881337;margin-top:6px;">{{ no_realizadas_stats.total or 0 }}</div>
             <div style="font-size:12px;color:#9f1239;font-weight:700;margin-top:4px;">Ver listado →</div>
         </a>
+        <a href="{{ url_for('main.si_comparativa') }}" style="text-decoration:none;background:linear-gradient(135deg,#ede9fe,#f5f3ff);border:1px solid #ddd6fe;border-radius:14px;padding:14px 16px;display:block;">
+            <div style="font-size:12px;color:#5b21b6;font-weight:600;text-transform:uppercase;letter-spacing:.06em;">Comparativa TBX</div>
+            <div style="font-size:26px;font-weight:800;color:#4c1d95;margin-top:6px;">{{ comparativa_summary.mismatch_ots if comparativa_summary else '—' }}</div>
+            <div style="font-size:12px;color:#5b21b6;font-weight:700;margin-top:4px;">
+                {% if comparativa_summary and comparativa_summary.comp_date %}OT con diferencias · {{ comparativa_summary.comp_date }} →{% else %}Cargar descarga →{% endif %}
+            </div>
+        </a>
     </div>
 
     {# Buscador / filtros #}

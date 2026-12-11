@@ -1449,6 +1449,50 @@ def init_db():
             descripcion TEXT,
             synced_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
+
+        -- ===== Comparativa de descarga de materiales TBX vs Sistema Integral =====
+        -- Solo se persiste el RESULTADO de la comparativa (no el archivo XLSX).
+        CREATE TABLE IF NOT EXISTS tbx_comparison_runs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            comp_date TEXT NOT NULL,
+            source_filename TEXT,
+            uploaded_by_user INTEGER,
+            uploaded_by_name TEXT,
+            total_ots INTEGER DEFAULT 0,
+            mismatch_ots INTEGER DEFAULT 0,
+            total_items INTEGER DEFAULT 0,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_tbx_runs_comp_date ON tbx_comparison_runs (comp_date);
+
+        CREATE TABLE IF NOT EXISTS tbx_comparison_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            run_id INTEGER NOT NULL,
+            comp_date TEXT NOT NULL,
+            tbx_ot TEXT,
+            si_ot TEXT,
+            si_ot_id INTEGER,
+            centro INTEGER,
+            centro_desc TEXT,
+            tecnico INTEGER,
+            tecnico_nombre TEXT,
+            supervisor TEXT,
+            tipo_material TEXT,
+            tipo_diferencia TEXT,
+            material_codigo TEXT,
+            material_desc TEXT,
+            serial TEXT,
+            cant_tbx REAL,
+            cant_si REAL,
+            detalle TEXT,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS idx_tbx_items_run ON tbx_comparison_items (run_id);
+        CREATE INDEX IF NOT EXISTS idx_tbx_items_comp_date ON tbx_comparison_items (comp_date);
+        CREATE INDEX IF NOT EXISTS idx_tbx_items_ot ON tbx_comparison_items (tbx_ot);
+        CREATE INDEX IF NOT EXISTS idx_tbx_items_tecnico ON tbx_comparison_items (tecnico);
+        CREATE INDEX IF NOT EXISTS idx_tbx_items_centro ON tbx_comparison_items (centro);
+        CREATE INDEX IF NOT EXISTS idx_tbx_items_tipo ON tbx_comparison_items (tipo_diferencia);
         """
     )
     try:
@@ -2258,6 +2302,66 @@ def init_db_postgres():
         )
         """
     )
+
+    # ===== Comparativa de descarga de materiales TBX vs Sistema Integral =====
+    # Solo se persiste el RESULTADO de la comparativa (no el archivo XLSX).
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS tbx_comparison_runs (
+            id SERIAL PRIMARY KEY,
+            comp_date TEXT NOT NULL,
+            source_filename TEXT,
+            uploaded_by_user INTEGER,
+            uploaded_by_name TEXT,
+            total_ots INTEGER DEFAULT 0,
+            mismatch_ots INTEGER DEFAULT 0,
+            total_items INTEGER DEFAULT 0,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+        """
+    )
+    try:
+        cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_tbx_runs_comp_date ON tbx_comparison_runs (comp_date)")
+    except Exception:
+        pass
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS tbx_comparison_items (
+            id SERIAL PRIMARY KEY,
+            run_id INTEGER NOT NULL,
+            comp_date TEXT NOT NULL,
+            tbx_ot TEXT,
+            si_ot TEXT,
+            si_ot_id INTEGER,
+            centro INTEGER,
+            centro_desc TEXT,
+            tecnico INTEGER,
+            tecnico_nombre TEXT,
+            supervisor TEXT,
+            tipo_material TEXT,
+            tipo_diferencia TEXT,
+            material_codigo TEXT,
+            material_desc TEXT,
+            serial TEXT,
+            cant_tbx DOUBLE PRECISION,
+            cant_si DOUBLE PRECISION,
+            detalle TEXT,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+        """
+    )
+    for _tbx_index_sql in (
+        "CREATE INDEX IF NOT EXISTS idx_tbx_items_run ON tbx_comparison_items (run_id)",
+        "CREATE INDEX IF NOT EXISTS idx_tbx_items_comp_date ON tbx_comparison_items (comp_date)",
+        "CREATE INDEX IF NOT EXISTS idx_tbx_items_ot ON tbx_comparison_items (tbx_ot)",
+        "CREATE INDEX IF NOT EXISTS idx_tbx_items_tecnico ON tbx_comparison_items (tecnico)",
+        "CREATE INDEX IF NOT EXISTS idx_tbx_items_centro ON tbx_comparison_items (centro)",
+        "CREATE INDEX IF NOT EXISTS idx_tbx_items_tipo ON tbx_comparison_items (tipo_diferencia)",
+    ):
+        try:
+            cursor.execute(_tbx_index_sql)
+        except Exception:
+            pass
 
     ensure_technicians_columns_postgres(cursor)
     cursor.execute(
@@ -3132,6 +3236,488 @@ def fetch_si_ot_detail(ot_id):
     ot["equipos"] = [dict(e) if isinstance(e, dict) else {"id": e[0], "id_ot": e[1], "serial": e[2], "operacion": e[3], "material": e[4], "material_desc": e[5]} for e in equipos]
 
     return ot
+
+
+# =========================================================================
+# Comparativa de descarga de material: TBX (xlsx del supervisor) vs SI
+# =========================================================================
+
+TBX_TIPO_DIFERENCIA_LABELS = {
+    "falta_en_si": "Falta en SI",
+    "sobra_en_si": "Sobra en SI",
+    "cantidad_distinta": "Cantidad distinta",
+    "codigo_distinto": "Código distinto",
+    "ot_no_sincronizada": "OT no sincronizada en SI",
+}
+
+
+def _tbx_row_dict(row):
+    if row is None:
+        return None
+    if isinstance(row, dict):
+        return dict(row)
+    return {key: row[key] for key in row.keys()}
+
+
+def _tbx_to_float(value):
+    if value is None:
+        return 0.0
+    try:
+        return float(str(value).strip().replace(",", ".") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _tbx_to_int(value):
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def _tbx_ot_prefix(n_ot):
+    """El NRO OT de TBX (ej. 07219174) es el prefijo de si_ot_realizadas.n_ot
+    antes de "SA" (ej. 07219174SA8419114)."""
+    if not n_ot:
+        return None
+    s = str(n_ot).strip()
+    m = re.match(r"^(\d+)", s)
+    if m:
+        return m.group(1)
+    idx = s.upper().find("SA")
+    if idx > 0:
+        return s[:idx].strip()
+    return s
+
+
+def _tbx_compare_sets(tbx_set, si_set):
+    """Compara dos dicts code -> {qty, desc, serial}. Devuelve la lista de diferencias."""
+    diffs = []
+    faltantes = [(c, v) for c, v in tbx_set.items() if c not in si_set]
+    sobrantes = [(c, v) for c, v in si_set.items() if c not in tbx_set]
+
+    for code, val in tbx_set.items():
+        if code not in si_set:
+            continue
+        ct = _tbx_to_float(val.get("qty"))
+        cs = _tbx_to_float(si_set[code].get("qty"))
+        if abs(ct - cs) > 1e-9:
+            diffs.append({
+                "tipo_diferencia": "cantidad_distinta",
+                "material_codigo": code,
+                "material_desc": val.get("desc"),
+                "serial": val.get("serial"),
+                "cant_tbx": ct,
+                "cant_si": cs,
+                "detalle": f"TBX {ct:g} vs SI {cs:g}",
+            })
+
+    if len(faltantes) == 1 and len(sobrantes) == 1:
+        fc, fv = faltantes[0]
+        sc, sv = sobrantes[0]
+        diffs.append({
+            "tipo_diferencia": "codigo_distinto",
+            "material_codigo": fc,
+            "material_desc": fv.get("desc"),
+            "serial": fv.get("serial"),
+            "cant_tbx": _tbx_to_float(fv.get("qty")),
+            "cant_si": _tbx_to_float(sv.get("qty")),
+            "detalle": f"Posible código mal cargado: TBX {fc} vs SI {sc}",
+        })
+    else:
+        for code, val in faltantes:
+            diffs.append({
+                "tipo_diferencia": "falta_en_si",
+                "material_codigo": code,
+                "material_desc": val.get("desc"),
+                "serial": val.get("serial"),
+                "cant_tbx": _tbx_to_float(val.get("qty")),
+                "cant_si": 0.0,
+                "detalle": "En TBX pero no en SI",
+            })
+        for code, val in sobrantes:
+            diffs.append({
+                "tipo_diferencia": "sobra_en_si",
+                "material_codigo": code,
+                "material_desc": val.get("desc"),
+                "serial": val.get("serial"),
+                "cant_tbx": 0.0,
+                "cant_si": _tbx_to_float(val.get("qty")),
+                "detalle": "En SI pero no en TBX",
+            })
+    return diffs
+
+
+def run_tbx_comparison(rows, comp_date, uploaded_by_user=None, uploaded_by_name=None, source_filename=None):
+    """Cruza las filas del archivo de TBX (ya normalizadas) contra el SI y
+    persiste el RESULTADO (no el archivo). Reemplaza la comparativa previa de
+    la misma fecha para que, al corregir en TBX y volver a subir, la diferencia
+    desaparezca."""
+    db = get_db()
+    placeholder = "%s" if is_postgres() else "?"
+    comp_date = (comp_date or "").strip()
+    if not comp_date:
+        raise ValueError("Debes indicar la fecha de la comparativa.")
+
+    # 1) Agrupar las filas del archivo por NRO OT
+    tbx_by_ot = {}
+    for r in rows or []:
+        n_ot = (r.get("nro_ot") or "").strip()
+        if not n_ot:
+            continue
+        tbx_by_ot.setdefault(n_ot, []).append(r)
+    ots = list(tbx_by_ot.keys())
+
+    # 2) Resolver las OT del SI por prefijo (antes de "SA")
+    si_map = {}
+    mat_by_id = {}
+    eq_by_id = {}
+    if ots:
+        like_clauses = " OR ".join([f"o.n_ot LIKE {placeholder}"] * len(ots))
+        exact_clauses = " OR ".join([f"o.n_ot = {placeholder}"] * len(ots))
+        params = [f"{ot}SA%" for ot in ots] + list(ots)
+        si_rows = db.execute(
+            "SELECT o.id, o.n_ot, o.tecA, o.\"Centro\" AS centro, "
+            "c.\"Descripcion\" AS centro_desc, "
+            "ta.nombre AS tec_nombre, ta.apellido AS tec_apellido, "
+            "t.supervisor_name AS supervisor "
+            "FROM si_ot_realizadas o "
+            "LEFT JOIN si_centros c ON c.\"Id_Centro\" = o.\"Centro\" "
+            "LEFT JOIN si_tecnicos ta ON ta.n_tec = o.tecA "
+            "LEFT JOIN technicians t ON CAST(t.employee_code AS TEXT) = CAST(o.tecA AS TEXT) "
+            f"WHERE ({like_clauses}) OR ({exact_clauses}) "
+            "ORDER BY o.fecha_tec DESC",
+            params,
+        ).fetchall()
+        for sr in si_rows:
+            d = _tbx_row_dict(sr)
+            prefix = _tbx_ot_prefix(d.get("n_ot"))
+            if prefix and prefix not in si_map:
+                si_map[prefix] = d
+
+        si_ids = list({d["id"] for d in si_map.values() if d.get("id") is not None})
+        if si_ids:
+            marks = ", ".join([placeholder] * len(si_ids))
+            for mr in db.execute(
+                f"SELECT id_ot, material, cantidad FROM si_ot_materiales WHERE id_ot IN ({marks})",
+                si_ids,
+            ).fetchall():
+                d = _tbx_row_dict(mr)
+                mat_by_id.setdefault(d["id_ot"], []).append(d)
+            for er in db.execute(
+                f"SELECT id_ot, serial, operacion, material FROM si_ot_equipos WHERE id_ot IN ({marks})",
+                si_ids,
+            ).fetchall():
+                d = _tbx_row_dict(er)
+                eq_by_id.setdefault(d["id_ot"], []).append(d)
+
+    # 3) Comparar material por material
+    items = []
+    mismatch_ots = 0
+    for ot in ots:
+        tbx_rows = tbx_by_ot[ot]
+        si = si_map.get(ot)
+        if not si:
+            first = tbx_rows[0]
+            items.append({
+                "tbx_ot": ot,
+                "si_ot": None,
+                "si_ot_id": None,
+                "centro": _tbx_to_int(first.get("cod_centro")),
+                "centro_desc": (first.get("centro") or "").strip() or None,
+                "tecnico": None,
+                "tecnico_nombre": None,
+                "supervisor": None,
+                "tipo_material": None,
+                "tipo_diferencia": "ot_no_sincronizada",
+                "material_codigo": None,
+                "material_desc": None,
+                "serial": None,
+                "cant_tbx": None,
+                "cant_si": None,
+                "detalle": "OT presente en TBX pero sin OT sincronizada en el Sistema Integral",
+            })
+            mismatch_ots += 1
+            continue
+
+        # Materiales del lado TBX
+        tbx_gene = {}
+        tbx_seri = {}
+        for r in tbx_rows:
+            if (r.get("tipo_descarga") or "").strip().lower() == "sin descarga":
+                continue
+            tipo = (r.get("tipo_material") or "").strip().upper()
+            cod = (r.get("cod_material") or "").strip()
+            if not cod or cod.upper() in {"NODESC", "NO_DESC"}:
+                continue
+            qty = _tbx_to_float(r.get("cantidad"))
+            desc = (r.get("nombre_material") or "").strip() or None
+            bucket = tbx_seri if tipo == "SERI" else tbx_gene
+            cur = bucket.get(cod)
+            if cur:
+                cur["qty"] += qty
+            else:
+                bucket[cod] = {"qty": qty, "desc": desc, "serial": (cod if tipo == "SERI" else None)}
+
+        # Materiales del lado SI
+        si_id = si.get("id")
+        si_gene = {}
+        si_seri = {}
+        for m in mat_by_id.get(si_id, []):
+            code = None if m.get("material") is None else str(m.get("material"))
+            if not code:
+                continue
+            qty = _tbx_to_float(m.get("cantidad"))
+            cur = si_gene.get(code)
+            if cur:
+                cur["qty"] += qty
+            else:
+                si_gene[code] = {"qty": qty, "desc": None, "serial": None}
+        for e in eq_by_id.get(si_id, []):
+            serial = (e.get("serial") or "").strip()
+            if not serial:
+                continue
+            cur = si_seri.get(serial)
+            if cur:
+                cur["qty"] += 1.0
+            else:
+                si_seri[serial] = {"qty": 1.0, "desc": None, "serial": serial}
+
+        tec_nombre = " ".join(
+            x for x in [(si.get("tec_nombre") or "").strip(), (si.get("tec_apellido") or "").strip()] if x
+        ) or None
+        common = {
+            "tbx_ot": ot,
+            "si_ot": si.get("n_ot"),
+            "si_ot_id": si_id,
+            "centro": si.get("centro"),
+            "centro_desc": si.get("centro_desc"),
+            "tecnico": si.get("tecA"),
+            "tecnico_nombre": tec_nombre,
+            "supervisor": (si.get("supervisor") or "").strip() or None,
+        }
+
+        ot_diffs = []
+        for tipo_material, tbx_set, si_set in (("GENE", tbx_gene, si_gene), ("SERI", tbx_seri, si_seri)):
+            for d in _tbx_compare_sets(tbx_set, si_set):
+                row = dict(common)
+                row.update(d)
+                row["tipo_material"] = tipo_material
+                ot_diffs.append(row)
+
+        if ot_diffs:
+            mismatch_ots += 1
+            items.extend(ot_diffs)
+
+    # 4) Reemplazar la comparativa previa de la misma fecha
+    old = db.execute(
+        f"SELECT id FROM tbx_comparison_runs WHERE comp_date = {placeholder}",
+        (comp_date,),
+    ).fetchone()
+    if old:
+        old_id = old["id"] if isinstance(old, dict) else old[0]
+        db.execute(f"DELETE FROM tbx_comparison_items WHERE run_id = {placeholder}", (old_id,))
+        db.execute(f"DELETE FROM tbx_comparison_runs WHERE id = {placeholder}", (old_id,))
+
+    run_values = (comp_date, source_filename, uploaded_by_user, uploaded_by_name, len(ots), mismatch_ots, len(items))
+    if is_postgres():
+        run_row = db.execute(
+            "INSERT INTO tbx_comparison_runs (comp_date, source_filename, uploaded_by_user, uploaded_by_name, total_ots, mismatch_ots, total_items) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id",
+            run_values,
+        ).fetchone()
+        run_id = run_row["id"] if isinstance(run_row, dict) else run_row[0]
+    else:
+        cur = db.execute(
+            "INSERT INTO tbx_comparison_runs (comp_date, source_filename, uploaded_by_user, uploaded_by_name, total_ots, mismatch_ots, total_items) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            run_values,
+        )
+        run_id = cur.lastrowid
+
+    for it in items:
+        db.execute(
+            "INSERT INTO tbx_comparison_items (run_id, comp_date, tbx_ot, si_ot, si_ot_id, centro, centro_desc, tecnico, tecnico_nombre, "
+            "supervisor, tipo_material, tipo_diferencia, material_codigo, material_desc, serial, cant_tbx, cant_si, detalle) "
+            f"VALUES ({', '.join([placeholder] * 18)})",
+            (
+                run_id, comp_date, it.get("tbx_ot"), it.get("si_ot"), it.get("si_ot_id"), it.get("centro"), it.get("centro_desc"),
+                it.get("tecnico"), it.get("tecnico_nombre"), it.get("supervisor"), it.get("tipo_material"), it.get("tipo_diferencia"),
+                it.get("material_codigo"), it.get("material_desc"), it.get("serial"), it.get("cant_tbx"), it.get("cant_si"), it.get("detalle"),
+            ),
+        )
+    db.commit()
+
+    return {
+        "comp_date": comp_date,
+        "total_ots": len(ots),
+        "mismatch_ots": mismatch_ots,
+        "total_items": len(items),
+    }
+
+
+def _tbx_scope_filter(where, params, supervisors, placeholder):
+    """supervisors=None -> sin filtro (admin/gerente). Lista -> solo esos supervisores."""
+    if supervisors is None:
+        return
+    if not supervisors:
+        where.append("1 = 0")
+        return
+    marks = ", ".join([placeholder] * len(supervisors))
+    where.append(f"COALESCE(UPPER(supervisor), '') IN ({marks})")
+    params.extend([(s or "").upper() for s in supervisors])
+
+
+def fetch_tbx_comparison_dates(supervisors=None):
+    """Fechas con comparativa cargada (para el selector), con la cantidad de OT con diferencia."""
+    db = get_db()
+    placeholder = "%s" if is_postgres() else "?"
+    where = []
+    params = []
+    _tbx_scope_filter(where, params, supervisors, placeholder)
+    where_sql = (" WHERE " + " AND ".join(where)) if where else ""
+    try:
+        rows = db.execute(
+            f"SELECT comp_date, COUNT(DISTINCT tbx_ot) AS ot_count FROM tbx_comparison_items{where_sql} "
+            f"GROUP BY comp_date ORDER BY comp_date DESC",
+            params,
+        ).fetchall()
+    except Exception:
+        return []
+    out = []
+    for r in rows:
+        d = _tbx_row_dict(r)
+        out.append({"comp_date": d.get("comp_date"), "mismatch_ots": int(d.get("ot_count") or 0)})
+    return out
+
+
+def fetch_tbx_comparison_summary(comp_date, supervisors=None):
+    db = get_db()
+    placeholder = "%s" if is_postgres() else "?"
+    where = ["comp_date = " + placeholder]
+    params = [comp_date]
+    _tbx_scope_filter(where, params, supervisors, placeholder)
+    where_sql = " WHERE " + " AND ".join(where)
+    summary = {"mismatch_ots": 0, "total_items": 0, "por_tipo": {}}
+    rows = db.execute(
+        f"SELECT COALESCE(tipo_diferencia, '') AS tipo, COUNT(*) AS c FROM tbx_comparison_items{where_sql} "
+        f"GROUP BY tipo_diferencia",
+        params,
+    ).fetchall()
+    for r in rows:
+        d = _tbx_row_dict(r)
+        summary["por_tipo"][d.get("tipo")] = int(d.get("c") or 0)
+        summary["total_items"] += int(d.get("c") or 0)
+    row = db.execute(
+        f"SELECT COUNT(DISTINCT tbx_ot) AS c FROM tbx_comparison_items{where_sql}",
+        params,
+    ).fetchone()
+    summary["mismatch_ots"] = int((_tbx_row_dict(row) or {}).get("c") or 0)
+    return summary
+
+
+def fetch_tbx_comparison_centros(comp_date, supervisors=None):
+    db = get_db()
+    placeholder = "%s" if is_postgres() else "?"
+    where = ["comp_date = " + placeholder]
+    params = [comp_date]
+    _tbx_scope_filter(where, params, supervisors, placeholder)
+    where_sql = " WHERE " + " AND ".join(where)
+    try:
+        rows = db.execute(
+            f"SELECT DISTINCT centro, centro_desc FROM tbx_comparison_items{where_sql}",
+            params,
+        ).fetchall()
+    except Exception:
+        return []
+    out = []
+    for r in rows:
+        d = _tbx_row_dict(r)
+        if d.get("centro") is None and not d.get("centro_desc"):
+            continue
+        out.append(d)
+    out.sort(key=lambda x: str(x.get("centro_desc") or x.get("centro") or ""))
+    return out
+
+
+def fetch_tbx_comparison_ots(comp_date, q=None, centro=None, tipo=None, supervisors=None, page=1, per_page=50):
+    db = get_db()
+    placeholder = "%s" if is_postgres() else "?"
+    where = ["comp_date = " + placeholder]
+    params = [comp_date]
+    if centro not in (None, ""):
+        where.append("CAST(centro AS TEXT) = " + placeholder)
+        params.append(str(centro))
+    if tipo:
+        where.append("tipo_diferencia = " + placeholder)
+        params.append(tipo)
+    _tbx_scope_filter(where, params, supervisors, placeholder)
+    where_sql = " WHERE " + " AND ".join(where)
+    rows = db.execute(
+        f"SELECT tbx_ot, si_ot, si_ot_id, centro, centro_desc, tecnico, tecnico_nombre, supervisor, "
+        f"tipo_material, tipo_diferencia, material_codigo, material_desc, serial, cant_tbx, cant_si, detalle "
+        f"FROM tbx_comparison_items{where_sql} ORDER BY tbx_ot, material_codigo",
+        params,
+    ).fetchall()
+
+    groups = {}
+    order = []
+    for r in rows:
+        it = _tbx_row_dict(r)
+        ot = it.get("tbx_ot")
+        g = groups.get(ot)
+        if g is None:
+            g = {
+                "tbx_ot": ot,
+                "si_ot": it.get("si_ot"),
+                "si_ot_id": it.get("si_ot_id"),
+                "centro": it.get("centro"),
+                "centro_desc": it.get("centro_desc"),
+                "tecnico": it.get("tecnico"),
+                "tecnico_nombre": it.get("tecnico_nombre"),
+                "supervisor": it.get("supervisor"),
+                "tipos": set(),
+                "items": [],
+            }
+            groups[ot] = g
+            order.append(ot)
+        g["items"].append(it)
+        g["tipos"].add(it.get("tipo_diferencia"))
+
+    ql = (q or "").strip().lower()
+    result = []
+    for ot in order:
+        g = groups[ot]
+        if ql and ql not in (g["tbx_ot"] or "").lower() and ql not in (g["si_ot"] or "").lower():
+            continue
+        g["tipos"] = sorted([t for t in g["tipos"] if t])
+        g["tipos_labels"] = [TBX_TIPO_DIFERENCIA_LABELS.get(t, t) for t in g["tipos"]]
+        g["dif_count"] = len(g["items"])
+        result.append(g)
+
+    total = len(result)
+    total_pages = max(1, (total + per_page - 1) // per_page)
+    page = max(1, min(page, total_pages))
+    offset = (page - 1) * per_page
+    return {
+        "rows": result[offset:offset + per_page],
+        "total": total,
+        "page": page,
+        "per_page": per_page,
+        "total_pages": total_pages,
+    }
+
+
+def fetch_tbx_comparison_latest_summary():
+    try:
+        db = get_db()
+        row = db.execute(
+            "SELECT comp_date, total_ots, mismatch_ots, total_items, created_at "
+            "FROM tbx_comparison_runs ORDER BY comp_date DESC, id DESC LIMIT 1"
+        ).fetchone()
+        return _tbx_row_dict(row)
+    except Exception:
+        return None
 
 
 def count_users():

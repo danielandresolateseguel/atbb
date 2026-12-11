@@ -1,0 +1,277 @@
+{% extends "base.html" %}
+{% block content %}
+<style>
+    .tbx-shell { max-width:1200px; margin:24px auto; padding:0 14px; }
+    .tbx-card { background:#fff; border:1px solid #e2e8f0; border-radius:16px; }
+    .tbx-ot-card { background:#fff; border:1px solid #e2e8f0; border-radius:14px; padding:14px 16px; margin-bottom:12px; }
+    .tbx-ot-head { display:grid; grid-template-columns:1.2fr 1.4fr 1.2fr 1fr; gap:12px; align-items:start; }
+    .tbx-chip { display:inline-block; padding:4px 10px; border-radius:999px; font-size:12px; font-weight:700; margin:0 4px 4px 0; }
+    .tbx-detail-table { width:100%; border-collapse:collapse; margin-top:10px; }
+    .tbx-detail-table th, .tbx-detail-table td { text-align:left; padding:8px 10px; font-size:13px; border-top:1px solid #f1f5f9; }
+    .tbx-detail-table thead th { background:#f8fafc; font-size:11px; text-transform:uppercase; letter-spacing:.04em; color:#1e293b; }
+    @media (max-width: 768px) {
+        .tbx-stats-grid { grid-template-columns: repeat(2, 1fr) !important; }
+        .tbx-ot-head { grid-template-columns: 1fr 1fr !important; }
+        .tbx-search-grid { grid-template-columns: 1fr !important; }
+    }
+</style>
+<div class="tbx-shell">
+    <div style="margin-bottom:18px;">
+        <div style="font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#cbd5e1;margin-bottom:6px;font-weight:700;">
+            Comparativa de materiales · TBX vs Sistema Integral
+        </div>
+        <h1 style="margin:0;font-size:26px;line-height:1.2;color:#ffffff;font-weight:800;">
+            Descarga de materiales — diferencias TBX / SI
+        </h1>
+        <p style="margin:6px 0 0;color:#e2e8f0;line-height:1.4;font-weight:600;">
+            Se compara la descarga informada en TBX contra lo cargado en el Sistema Integral para detectar en qué OT el material no coincide.
+        </p>
+    </div>
+
+    {# Estado de sincronización con el Sistema Integral (mismo bloque que en /si/ot) #}
+    {% set syncing = pull_state.running or pull_trigger.started %}
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;background:#0f172a;border:1px solid #1e293b;border-radius:14px;padding:12px 16px;margin-bottom:18px;">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <span style="font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:#94a3b8;font-weight:700;">Última sincronización</span>
+            <span style="font-size:16px;font-weight:800;color:#ffffff;">{{ pull_state.last_success_at or '—' }}</span>
+            {% if syncing %}
+            <span style="font-size:12px;font-weight:700;color:#fbbf24;">· sincronizando…</span>
+            {% elif pull_state.last_status == 'error' %}
+            <span style="font-size:12px;font-weight:700;color:#f87171;">· último intento con error</span>
+            {% endif %}
+        </div>
+        {% if syncing %}
+        <button type="button" disabled title="Sincronización en curso" style="background:#1e293b;color:#64748b;border:1px solid #334155;border-radius:10px;padding:10px 16px;font-weight:700;font-size:14px;cursor:not-allowed;opacity:.65;">
+            Sincronizando…
+        </button>
+        {% else %}
+        <form method="POST" action="{{ url_for('main.si_ot_sync_now') }}" style="margin:0;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="next" value="comparativa">
+            <input type="hidden" name="comp_date" value="{{ comp_date }}">
+            <button type="submit" style="background:#2563eb;color:#fff;border:0;border-radius:10px;padding:10px 16px;font-weight:700;font-size:14px;cursor:pointer;">
+                Sincronizar ahora
+            </button>
+        </form>
+        {% endif %}
+    </div>
+    {% if syncing %}
+    <script>setTimeout(function () { window.location.href = {{ reload_url|tojson }}; }, 15000);</script>
+    {% endif %}
+
+    {# Carga del archivo de TBX #}
+    <div class="tbx-card" style="padding:16px;margin-bottom:18px;">
+        <div style="font-size:13px;font-weight:800;color:#0f172a;margin-bottom:4px;">Subir descarga de TBX</div>
+        <div style="font-size:12px;color:#475569;font-weight:600;margin-bottom:12px;">
+            El archivo <b>no se guarda</b>: se lee, se compara y solo se conserva el resultado del día.
+            Si volvés a subir la misma fecha, reemplaza la comparativa anterior.
+        </div>
+        <form method="POST" action="{{ url_for('main.si_comparativa_cargar') }}"
+              style="display:grid;grid-template-columns:200px 1fr auto;gap:12px;align-items:end;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <div>
+                <label style="font-size:13px;color:#0f172a;font-weight:700;display:block;margin-bottom:6px;">Fecha de la descarga</label>
+                <input type="date" name="comp_date" value="{{ comp_date }}"
+                       style="width:100%;padding:11px 13px;border-radius:10px;border:1px solid #94a3b8;color:#0f172a;font-weight:500;">
+            </div>
+            <div>
+                <label style="font-size:13px;color:#0f172a;font-weight:700;display:block;margin-bottom:6px;">Archivo .xlsx de TBX</label>
+                <input type="file" name="tbx_file" accept=".xlsx,.csv"
+                       style="width:100%;padding:9px 12px;border-radius:10px;border:1px solid #94a3b8;color:#0f172a;font-weight:500;background:#fff;">
+            </div>
+            <div>
+                <button type="submit" style="background:#2563eb;color:#fff;border:0;border-radius:10px;padding:11px 18px;font-weight:700;font-size:14px;cursor:pointer;">
+                    Comparar
+                </button>
+            </div>
+        </form>
+    </div>
+
+    {# Selector de día #}
+    {% if dates %}
+    <form method="GET" action="{{ url_for('main.si_comparativa') }}"
+          style="display:flex;align-items:end;gap:12px;flex-wrap:wrap;margin-bottom:16px;">
+        <div>
+            <label style="font-size:13px;color:#0f172a;font-weight:700;display:block;margin-bottom:6px;">Comparativa del día</label>
+            <select name="comp_date" onchange="this.form.submit()"
+                    style="padding:11px 13px;border-radius:10px;border:1px solid #94a3b8;color:#0f172a;font-weight:600;min-width:240px;">
+                {% for d in dates %}
+                    <option value="{{ d.comp_date }}" {% if d.comp_date == comp_date %}selected{% endif %}>
+                        {{ d.comp_date }} — {{ d.mismatch_ots }} OT con diferencias
+                    </option>
+                {% endfor %}
+            </select>
+        </div>
+        <a class="button button-secondary" style="padding:11px 16px;background:#f8fafc;" href="{{ url_for('main.si_comparativa') }}">Actualizar</a>
+    </form>
+    {% endif %}
+
+    {% if comp_date %}
+    {# KPIs #}
+    {% set por_tipo = summary.por_tipo or {} %}
+    <div class="tbx-stats-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:18px;">
+        <div style="background:linear-gradient(135deg,#ffe4e6,#fff1f2);border:1px solid #fecdd3;border-radius:14px;padding:14px 16px;">
+            <div style="font-size:12px;color:#9f1239;font-weight:600;text-transform:uppercase;letter-spacing:.06em;">OT con diferencias</div>
+            <div style="font-size:26px;font-weight:800;color:#881337;margin-top:6px;">{{ summary.mismatch_ots or 0 }}</div>
+        </div>
+        <div style="background:linear-gradient(135deg,#dbeafe,#eff6ff);border:1px solid #bfdbfe;border-radius:14px;padding:14px 16px;">
+            <div style="font-size:12px;color:#1e40af;font-weight:600;text-transform:uppercase;letter-spacing:.06em;">Diferencias totales</div>
+            <div style="font-size:26px;font-weight:800;color:#1e3a8a;margin-top:6px;">{{ summary.total_items or 0 }}</div>
+        </div>
+        <div style="background:linear-gradient(135deg,#fef3c7,#fffbeb);border:1px solid #fde68a;border-radius:14px;padding:14px 16px;">
+            <div style="font-size:12px;color:#92400e;font-weight:600;text-transform:uppercase;letter-spacing:.06em;">Falta en SI</div>
+            <div style="font-size:26px;font-weight:800;color:#78350f;margin-top:6px;">{{ por_tipo.get('falta_en_si', 0) }}</div>
+        </div>
+        <div style="background:linear-gradient(135deg,#fef3c7,#fffbeb);border:1px solid #fde68a;border-radius:14px;padding:14px 16px;">
+            <div style="font-size:12px;color:#92400e;font-weight:600;text-transform:uppercase;letter-spacing:.06em;">Sobra en SI</div>
+            <div style="font-size:26px;font-weight:800;color:#78350f;margin-top:6px;">{{ por_tipo.get('sobra_en_si', 0) }}</div>
+        </div>
+        <div style="background:linear-gradient(135deg,#fef3c7,#fffbeb);border:1px solid #fde68a;border-radius:14px;padding:14px 16px;">
+            <div style="font-size:12px;color:#92400e;font-weight:600;text-transform:uppercase;letter-spacing:.06em;">Cantidad distinta</div>
+            <div style="font-size:26px;font-weight:800;color:#78350f;margin-top:6px;">{{ por_tipo.get('cantidad_distinta', 0) }}</div>
+        </div>
+        <div style="background:linear-gradient(135deg,#fef3c7,#fffbeb);border:1px solid #fde68a;border-radius:14px;padding:14px 16px;">
+            <div style="font-size:12px;color:#92400e;font-weight:600;text-transform:uppercase;letter-spacing:.06em;">Código distinto</div>
+            <div style="font-size:26px;font-weight:800;color:#78350f;margin-top:6px;">{{ por_tipo.get('codigo_distinto', 0) }}</div>
+        </div>
+        <div style="background:linear-gradient(135deg,#e2e8f0,#f8fafc);border:1px solid #cbd5e1;border-radius:14px;padding:14px 16px;">
+            <div style="font-size:12px;color:#334155;font-weight:600;text-transform:uppercase;letter-spacing:.06em;">OT sin sincronizar</div>
+            <div style="font-size:26px;font-weight:800;color:#1e293b;margin-top:6px;">{{ por_tipo.get('ot_no_sincronizada', 0) }}</div>
+        </div>
+    </div>
+
+    {# Filtros #}
+    <form method="GET" action="{{ url_for('main.si_comparativa') }}" class="tbx-search-grid"
+          style="background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:14px 16px;display:grid;grid-template-columns:1fr 1fr 1fr auto;gap:12px;margin-bottom:16px;align-items:end;">
+        <input type="hidden" name="comp_date" value="{{ comp_date }}">
+        <div>
+            <label style="font-size:13px;color:#0f172a;font-weight:700;display:block;margin-bottom:6px;">Buscar OT</label>
+            <input type="search" name="q" value="{{ q }}" placeholder="Ej: 07219174 o 07219174SA8419114"
+                   style="width:100%;padding:11px 13px;border-radius:10px;border:1px solid #94a3b8;color:#0f172a;font-weight:500;">
+        </div>
+        <div>
+            <label style="font-size:13px;color:#0f172a;font-weight:700;display:block;margin-bottom:6px;">Centro</label>
+            <select name="centro" style="width:100%;padding:11px 13px;border-radius:10px;border:1px solid #94a3b8;color:#0f172a;font-weight:500;">
+                <option value="">Todos</option>
+                {% for c in centros %}
+                    <option value="{{ c.centro if c.centro is not none else '' }}" {% if centro and centro == (c.centro|string) %}selected{% endif %}>
+                        {{ c.centro_desc or c.centro }}{% if c.centro_desc and c.centro %} ({{ c.centro }}){% endif %}
+                    </option>
+                {% endfor %}
+            </select>
+        </div>
+        <div>
+            <label style="font-size:13px;color:#0f172a;font-weight:700;display:block;margin-bottom:6px;">Tipo de diferencia</label>
+            <select name="tipo" style="width:100%;padding:11px 13px;border-radius:10px;border:1px solid #94a3b8;color:#0f172a;font-weight:500;">
+                <option value="">Todas</option>
+                {% for key, label in tipo_labels.items() %}
+                    <option value="{{ key }}" {% if tipo == key %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div style="display:flex;gap:8px;">
+            <button type="submit" class="button button-secondary" style="padding:11px 16px;">🔎 Filtrar</button>
+            <a class="button button-secondary" style="padding:11px 16px;background:#f8fafc;" href="{{ url_for('main.si_comparativa', comp_date=comp_date) }}">Limpiar</a>
+        </div>
+    </form>
+
+    {# Listado de OT con diferencias #}
+    {% for g in rows %}
+    <div class="tbx-ot-card">
+        <div class="tbx-ot-head">
+            <div>
+                <div style="font-size:11px;color:#64748b;font-weight:700;text-transform:uppercase;letter-spacing:.05em;">OT TBX</div>
+                <div style="font-weight:800;color:#0f172a;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:16px;">{{ g.tbx_ot }}</div>
+                <div style="font-size:12px;color:#475569;font-weight:600;margin-top:2px;">
+                    {% if g.si_ot %}SI: {{ g.si_ot }}{% else %}Sin OT en SI{% endif %}
+                </div>
+            </div>
+            <div>
+                <div style="font-size:11px;color:#64748b;font-weight:700;text-transform:uppercase;letter-spacing:.05em;">Técnico</div>
+                <div style="color:#0f172a;font-weight:600;font-size:13px;">
+                    {% if g.tecnico_nombre %}{{ g.tecnico_nombre }}{% if g.tecnico %} <span style="color:#64748b;font-weight:500;">(#{{ g.tecnico }})</span>{% endif %}{% elif g.tecnico %}#{{ g.tecnico }}{% else %}—{% endif %}
+                </div>
+                {% if g.supervisor %}<div style="font-size:12px;color:#64748b;font-weight:600;margin-top:2px;">Sup: {{ g.supervisor }}</div>{% endif %}
+            </div>
+            <div>
+                <div style="font-size:11px;color:#64748b;font-weight:700;text-transform:uppercase;letter-spacing:.05em;">Centro</div>
+                <div style="color:#0f172a;font-weight:600;font-size:13px;">
+                    {% if g.centro_desc %}{{ g.centro_desc }}{% if g.centro %} <span style="color:#64748b;font-weight:500;">({{ g.centro }})</span>{% endif %}{% else %}{{ g.centro or '—' }}{% endif %}
+                </div>
+            </div>
+            <div>
+                <div style="font-size:11px;color:#64748b;font-weight:700;text-transform:uppercase;letter-spacing:.05em;">Diferencias</div>
+                <div>{{ g.dif_count }} en {{ g.tipos|length }} tipo(s)</div>
+                <div>
+                    {% for t in g.tipos %}
+                        <span class="tbx-chip" style="background:#fee2e2;color:#991b1b;">{{ tipo_labels.get(t, t) }}</span>
+                    {% endfor %}
+                </div>
+            </div>
+        </div>
+        <details style="margin-top:10px;">
+            <summary style="cursor:pointer;font-weight:700;color:#2563eb;font-size:13px;">Ver detalle ({{ g.dif_count }})</summary>
+            <div style="overflow-x:auto;">
+                <table class="tbx-detail-table">
+                    <thead>
+                        <tr>
+                            <th>Diferencia</th>
+                            <th>Tipo</th>
+                            <th>Material / Serial</th>
+                            <th>Descripción</th>
+                            <th>Cant. TBX</th>
+                            <th>Cant. SI</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for it in g.items %}
+                        <tr>
+                            <td>
+                                <span class="tbx-chip" style="background:#fee2e2;color:#991b1b;">{{ tipo_labels.get(it.tipo_diferencia, it.tipo_diferencia) }}</span>
+                                {% if it.detalle %}<div style="font-size:12px;color:#64748b;margin-top:2px;">{{ it.detalle }}</div>{% endif %}
+                            </td>
+                            <td>{{ it.tipo_material or '—' }}</td>
+                            <td style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#0f172a;font-weight:600;">{{ it.serial or it.material_codigo or '—' }}</td>
+                            <td>{{ it.material_desc or '—' }}</td>
+                            <td style="font-weight:700;">{% if it.cant_tbx is not none %}{{ '%g'|format(it.cant_tbx) }}{% else %}—{% endif %}</td>
+                            <td style="font-weight:700;">{% if it.cant_si is not none %}{{ '%g'|format(it.cant_si) }}{% else %}—{% endif %}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </details>
+    </div>
+    {% else %}
+    <div class="tbx-card" style="padding:40px 20px;text-align:center;">
+        <div style="font-size:48px;margin-bottom:10px;">✅</div>
+        <div style="font-size:18px;font-weight:700;margin-bottom:6px;">Sin diferencias{% if q or centro or tipo %} con los filtros aplicados{% endif %}</div>
+        <div style="font-size:13px;color:#475569;margin-top:4px;font-weight:600;">
+            No hay OT con diferencias de material para el {{ comp_date }}{% if q or centro or tipo %}. Probá limpiar los filtros.{% else %}.{% endif %}
+        </div>
+    </div>
+    {% endfor %}
+
+    {# Paginación #}
+    {% if total_pages and total_pages > 1 %}
+    <div style="display:flex;gap:10px;justify-content:center;margin:20px 0;align-items:center;flex-wrap:wrap;">
+        {% if page > 1 %}
+        <a class="button button-secondary" href="{{ url_for('main.si_comparativa', comp_date=comp_date, q=q, centro=centro, tipo=tipo, page=page-1) }}">← Pág. {{ page - 1 }}</a>
+        {% endif %}
+        <span style="font-size:14px;color:#1e293b;font-weight:600;">Página <b>{{ page }}</b> de {{ total_pages }} · {{ total }} OT</span>
+        {% if page < total_pages %}
+        <a class="button button-secondary" href="{{ url_for('main.si_comparativa', comp_date=comp_date, q=q, centro=centro, tipo=tipo, page=page+1) }}">Pág. {{ page + 1 }} →</a>
+        {% endif %}
+    </div>
+    {% endif %}
+    {% else %}
+    <div class="tbx-card" style="padding:40px 20px;text-align:center;">
+        <div style="font-size:48px;margin-bottom:10px;">📥</div>
+        <div style="font-size:18px;font-weight:700;margin-bottom:6px;">Todavía no hay comparativas cargadas</div>
+        <div style="font-size:13px;color:#475569;margin-top:4px;font-weight:600;">
+            Elegí una fecha y subí el archivo .xlsx de TBX para generar la comparativa del día.
+        </div>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

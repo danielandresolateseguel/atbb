@@ -274,6 +274,13 @@ from app.models import (
     fetch_si_ot_no_realizada_detail,
     fetch_si_ot_no_realizadas_stats,
     fetch_si_ot_no_realizadas_list,
+    run_tbx_comparison,
+    fetch_tbx_comparison_dates,
+    fetch_tbx_comparison_summary,
+    fetch_tbx_comparison_centros,
+    fetch_tbx_comparison_ots,
+    fetch_tbx_comparison_latest_summary,
+    TBX_TIPO_DIFERENCIA_LABELS,
 )
 from app.si_pull import (
     SIPullBusyError,
@@ -12416,6 +12423,7 @@ def si_ot_list():
         total_pages=data["total_pages"],
         stats=stats,
         no_realizadas_stats=fetch_si_ot_no_realizadas_stats(),
+        comparativa_summary=fetch_tbx_comparison_latest_summary(),
         pull_state=get_si_pull_state(),
         pull_trigger=pull_trigger,
         # Al recargar hay que quitar ?sync=1 para no quedar mostrando "sincronizando"
@@ -12447,8 +12455,15 @@ def si_ot_sync_now():
         flash("La sincronización on-demand está desactivada.", "info")
     else:
         flash("No se pudo iniciar la sincronización.", "info")
-    if (request.form.get("next") or "").strip() == "no-realizadas":
+    next_target = (request.form.get("next") or "").strip()
+    if next_target == "no-realizadas":
         return redirect(url_for("main.si_ot_no_realizadas_list", sync="1"))
+    if next_target == "comparativa":
+        params = {"sync": "1"}
+        comp_date = (request.form.get("comp_date") or "").strip()
+        if comp_date:
+            params["comp_date"] = comp_date
+        return redirect(url_for("main.si_comparativa", **params))
     return redirect(url_for("main.si_ot_list", sync="1"))
 
 
@@ -12553,4 +12568,128 @@ def si_ot_detail(ot_id):
             "is_complete": has_p1 and has_p2 and has_p3 and has_edoc,
         }
     return render_template("si_ot_detail.html", ot=ot, linked_order=linked_order_summary)
+
+
+# =========================================================================
+# Comparativa de descarga de materiales: TBX vs Sistema Integral
+# =========================================================================
+
+def _can_view_tbx_comparison():
+    # Por ahora solo admin (igual que el módulo Sistema Integral).
+    # Cuando se decida habilitarlo a gerencia/supervisores, ampliar acá.
+    return is_admin()
+
+
+def _tbx_comparison_supervisor_scope():
+    """None para admin/gerente (ven todo); lista de nombres para supervisor."""
+    if is_supervisor():
+        return current_supervisor_scope_names() or []
+    return None
+
+
+@main.route("/si/comparativa", methods=["GET"])
+def si_comparativa():
+    """Resultado de la comparativa de descarga de materiales TBX vs SI."""
+    if not _can_view_tbx_comparison():
+        abort(403)
+
+    # Disparo on-demand: si se entra directo a esta página (sin pasar por /si/ot)
+    # igual se intenta sincronizar el SI, para que la comparativa no salga con datos viejos.
+    pull_trigger = maybe_si_pull_async()
+    if (request.args.get("sync") or "").strip() == "1":
+        # Vuelta del botón "Sincronizar ahora": forzamos el estado para que el usuario
+        # vea "sincronizando" y la página se recargue sola.
+        pull_trigger = {"started": True, "reason": "manual"}
+
+    supervisors = _tbx_comparison_supervisor_scope()
+    dates = fetch_tbx_comparison_dates(supervisors=supervisors)
+
+    comp_date = (request.args.get("comp_date") or "").strip() or None
+    if not comp_date and dates:
+        comp_date = dates[0]["comp_date"]
+
+    q = (request.args.get("q") or "").strip() or None
+    centro = (request.args.get("centro") or "").strip() or None
+    tipo = (request.args.get("tipo") or "").strip() or None
+    try:
+        page = int(request.args.get("page", 1))
+    except (TypeError, ValueError):
+        page = 1
+
+    summary = {"mismatch_ots": 0, "total_items": 0, "por_tipo": {}}
+    data = {"rows": [], "total": 0, "page": 1, "per_page": 50, "total_pages": 1}
+    centros = []
+    if comp_date:
+        summary = fetch_tbx_comparison_summary(comp_date, supervisors=supervisors)
+        data = fetch_tbx_comparison_ots(
+            comp_date, q=q, centro=centro, tipo=tipo, supervisors=supervisors,
+            page=page, per_page=50,
+        )
+        centros = fetch_tbx_comparison_centros(comp_date, supervisors=supervisors)
+
+    return render_template(
+        "si_comparativa.html",
+        dates=dates,
+        comp_date=comp_date or "",
+        summary=summary,
+        rows=data["rows"],
+        total=data["total"],
+        page=data["page"],
+        per_page=data["per_page"],
+        total_pages=data["total_pages"],
+        centros=centros,
+        tipo_labels=TBX_TIPO_DIFERENCIA_LABELS,
+        q=q or "",
+        centro=centro or "",
+        tipo=tipo or "",
+        pull_state=get_si_pull_state(),
+        pull_trigger=pull_trigger,
+        # Al recargar hay que quitar ?sync=1 para no quedar mostrando "sincronizando".
+        reload_url=url_for(
+            "main.si_comparativa",
+            **{k: v for k, v in request.args.items() if k != "sync"},
+        ),
+    )
+
+
+@main.route("/si/comparativa/cargar", methods=["POST"])
+def si_comparativa_cargar():
+    """Sube el xlsx de TBX, corre la comparativa y guarda el resultado del día."""
+    if not _can_view_tbx_comparison():
+        abort(403)
+    if not validate_csrf_token(request.form.get("csrf_token")):
+        flash("Token inválido. Refrescá la página y volvé a intentar.", "error")
+        return redirect(url_for("main.si_comparativa"))
+
+    comp_date = (request.form.get("comp_date") or "").strip()
+    if not comp_date:
+        flash("Elegí la fecha de la descarga antes de subir el archivo.", "error")
+        return redirect(url_for("main.si_comparativa"))
+
+    try:
+        fieldnames, rows, meta = parse_tabular_upload(request.files.get("tbx_file"))
+    except Exception as exc:
+        flash(f"No se pudo leer el archivo: {exc}", "error")
+        return redirect(url_for("main.si_comparativa", comp_date=comp_date))
+
+    user = current_user()
+    try:
+        result = run_tbx_comparison(
+            rows,
+            comp_date,
+            uploaded_by_user=user["id"] if user else None,
+            uploaded_by_name=(user.get("username") if user else None),
+            source_filename=meta.get("filename"),
+        )
+    except Exception as exc:
+        current_app.logger.exception("Error en comparativa TBX")
+        flash(f"No se pudo procesar la comparativa: {exc}", "error")
+        return redirect(url_for("main.si_comparativa", comp_date=comp_date))
+
+    flash(
+        f"Comparativa del {comp_date}: {result['mismatch_ots']} OT con diferencias "
+        f"de {result['total_ots']} OT analizadas.",
+        "success",
+    )
+    return redirect(url_for("main.si_comparativa", comp_date=comp_date))
 
