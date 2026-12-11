@@ -3,6 +3,54 @@
 {% block title %}Desempeño{% endblock %}
 
 {% block content %}
+{% macro cov_page_url(target_page) -%}
+{{ url_for('main.performance', from_date=filters.from_date, to_date=filters.to_date, cov_active=coverage_filters.is_active, cov_q=coverage_filters.q, cov_page_size=coverage_filters.page_size, cov_page=target_page) }}
+{%- endmacro %}
+<style>
+    .pagination-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+        margin-top: 14px;
+        padding-top: 12px;
+        border-top: 1px solid #E5E7EB;
+        justify-content: flex-end;
+    }
+    .page-chips {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        margin-left: auto;
+        margin-right: auto;
+    }
+    .page-chip {
+        padding: 4px 10px;
+        border-radius: 8px;
+        background: #F9FAFB;
+        border: 1px solid #E5E7EB;
+        color: #111827;
+        font-size: 13px;
+        text-decoration: none;
+        display: inline-flex;
+        justify-content: center;
+        align-items: center;
+    }
+    .page-chip:hover { background: #EFF6FF; border-color: #BFDBFE; }
+    .page-chip-active {
+        background: #1D4ED8;
+        color: #fff;
+        border-color: #1D4ED8;
+        font-weight: 700;
+    }
+    .page-chip-active:hover { background: #1E40AF; }
+    .page-chip-ellipsis {
+        background: transparent;
+        border: none;
+        color: #6B7280;
+    }
+</style>
+
 <section class="section-heading">
     <div>
         <p class="eyebrow">Gerencia</p>
@@ -109,9 +157,38 @@
         </div>
     </div>
 
+    <form class="filter-grid audit-filters" method="get" action="{{ url_for('main.performance') }}">
+        <input type="hidden" name="from_date" value="{{ filters.from_date }}">
+        <input type="hidden" name="to_date" value="{{ filters.to_date }}">
+        <label>
+            <span>Estado</span>
+            <select name="cov_active">
+                <option value="1" {% if coverage_filters.is_active == '1' %}selected{% endif %}>Solo activos</option>
+                <option value="0" {% if coverage_filters.is_active == '0' %}selected{% endif %}>Solo inactivos</option>
+                <option value="all" {% if coverage_filters.is_active == 'all' %}selected{% endif %}>Todos</option>
+            </select>
+        </label>
+        <label>
+            <span>Buscar (nombre o móvil)</span>
+            <input type="search" name="cov_q" value="{{ coverage_filters.q }}" placeholder="Nombre o móvil">
+        </label>
+        <label>
+            <span>Filas por página</span>
+            <select name="cov_page_size">
+                {% for size in [20, 50, 100] %}
+                    <option value="{{ size }}" {% if coverage_filters.page_size == size|string %}selected{% endif %}>{{ size }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <div class="filter-actions">
+            <button class="button button-primary" type="submit">Aplicar</button>
+            <a class="button button-secondary" href="{{ url_for('main.performance', from_date=filters.from_date, to_date=filters.to_date) }}">Limpiar</a>
+        </div>
+    </form>
+
     <section class="stats-grid">
         <article class="card stat-card">
-            <span class="stat-label">{% if coverage.scope == 'auditor' %}Técnicos en mi cartera{% else %}Técnicos activos{% endif %}</span>
+            <span class="stat-label">{% if coverage.scope == 'auditor' %}Técnicos en mi cartera{% elif coverage_filters.is_active == '0' %}Técnicos inactivos{% elif coverage_filters.is_active == 'all' %}Técnicos{% else %}Técnicos activos{% endif %}</span>
             <strong class="stat-value">{{ coverage.summary.total_technicians }}</strong>
         </article>
         {% if coverage.scope != 'auditor' %}
@@ -147,6 +224,8 @@
                         <th>Días</th>
                         {% if coverage.scope == 'auditor' %}<th>Última mía</th>{% endif %}
                         <th>Último resultado</th>
+                        <th>Último QC</th>
+                        <th>QC</th>
                         <th>Auditorías</th>
                         <th>NC</th>
                         <th>Tasa NC</th>
@@ -154,7 +233,7 @@
                     </tr>
                 </thead>
                 <tbody>
-                    {% for row in coverage.technicians[:100] %}
+                    {% for row in coverage.technicians %}
                         <tr>
                             <td><span class="metric-pill {% if row.priority_tone == 'danger' %}metric-danger{% elif row.priority_tone == 'warning' %}metric-warning{% elif row.priority_tone == 'ok' %}metric-ok{% else %}metric-neutral{% endif %}">{{ row.priority_label }}</span></td>
                             <td>{{ row.name }}</td>
@@ -166,6 +245,8 @@
                                 <td>{% if row.last_own_audit_date %}{{ row.last_own_audit_date }} ({{ row.days_since_own }} d){% else %}—{% endif %}</td>
                             {% endif %}
                             <td>{{ row.last_audit_result or '—' }}</td>
+                            <td>{% if row.last_qc_date %}{{ row.last_qc_date }} ({{ row.days_since_qc }} d){% else %}Sin QC{% endif %}</td>
+                            <td>{{ row.qc_count }}</td>
                             <td>{{ row.audits_count }}</td>
                             <td>{{ row.nc_count }}</td>
                             <td>{{ row.nc_rate }}%</td>
@@ -175,9 +256,27 @@
                 </tbody>
             </table>
         </div>
-        {% if coverage.technicians|length > 100 %}
-            <p style="margin-top:8px;color:#64748b;font-size:13px;">Mostrando los 100 técnicos más prioritarios de {{ coverage.summary.total_technicians }} en total.</p>
-        {% endif %}
+        <p style="margin-top:8px;color:#64748b;font-size:13px;">Mostrando {{ coverage.technicians|length }} de {{ coverage.technicians_total }} técnico(s) según los filtros.</p>
+        <div class="button-row pagination-row">
+            {% if coverage.has_prev_page %}
+                <a class="button button-secondary" href="{{ cov_page_url(coverage.page - 1) }}">Anterior</a>
+            {% endif %}
+
+            <div class="page-chips">
+                {% for p in coverage.pages_window %}
+                    {% if p is none %}
+                        <span class="page-chip page-chip-ellipsis">&hellip;</span>
+                    {% else %}
+                        <a class="page-chip {% if p == coverage.page %}page-chip-active{% endif %}" href="{{ cov_page_url(p) }}">{{ p }}</a>
+                    {% endif %}
+                {% endfor %}
+            </div>
+
+            {% if coverage.has_next_page %}
+                <a class="button button-secondary" href="{{ cov_page_url(coverage.page + 1) }}">Siguiente</a>
+            {% endif %}
+            <span>Página {{ coverage.page }} de {{ coverage.page_count }}</span>
+        </div>
     {% else %}
         <p class="empty-state">No hay técnicos para mostrar.</p>
     {% endif %}

@@ -7089,14 +7089,25 @@ def performance():
         "to_date": request.args.get("to_date", "").strip(),
     }
 
+    coverage_filters = {
+        "is_active": request.args.get("cov_active", "1").strip() or "1",
+        "q": request.args.get("cov_q", "").strip(),
+        "page": request.args.get("cov_page", "1").strip() or "1",
+        "page_size": request.args.get("cov_page_size", "20").strip() or "20",
+    }
+
     perf = fetch_performance_stats(filters, auditor_user_id=auditor_user_id)
-    coverage = fetch_technician_coverage_stats(auditor_user_id=auditor_user_id)
+    coverage = fetch_technician_coverage_stats(
+        auditor_user_id=auditor_user_id,
+        filters=coverage_filters,
+    )
 
     return render_template(
         "performance.html",
         filters=filters,
         perf=perf,
         coverage=coverage,
+        coverage_filters=coverage_filters,
     )
 
 

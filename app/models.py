@@ -9171,7 +9171,7 @@ def _days_since_date(date_str, today):
     return max(0, (today - parsed).days)
 
 
-def fetch_technician_coverage_stats(auditor_user_id=None, threshold_days=90):
+def fetch_technician_coverage_stats(auditor_user_id=None, threshold_days=90, filters=None):
     """Cobertura y prioridad de auditoría por técnico.
 
     La antigüedad ("días sin auditar") y los indicadores de calidad se calculan SIEMPRE
@@ -9181,10 +9181,26 @@ def fetch_technician_coverage_stats(auditor_user_id=None, threshold_days=90):
     Para el rol auditor el universo (cartera) son los técnicos activos que ese auditor
     auditó alguna vez; para roles globales (admin/gerente) son todos los técnicos activos.
     Los cálculos de antigüedad se hacen en Python para ser consistentes entre dialectos.
+
+    ``filters`` acepta: ``is_active`` ('1' activos, '0' inactivos, 'all' ambos; por defecto '1'),
+    ``q`` (búsqueda por nombre o móvil), ``page`` y ``page_size``. El estado afecta KPIs,
+    gráfico y listado; la búsqueda y la paginación afectan solo al listado.
     """
     today = _today_in_app_tz()
     threshold_days = int(threshold_days or 90)
     scope = "auditor" if auditor_user_id is not None else "global"
+
+    filters = filters or {}
+    is_active_filter = (filters.get("is_active") or "1").strip()
+    search_term = (filters.get("q") or "").strip().upper()
+    try:
+        page = max(1, int(filters.get("page") or 1))
+    except (TypeError, ValueError):
+        page = 1
+    try:
+        page_size = max(1, min(200, int(filters.get("page_size") or 20)))
+    except (TypeError, ValueError):
+        page_size = 20
 
     visibility = []
     visibility_params = []
@@ -9192,6 +9208,13 @@ def fetch_technician_coverage_stats(auditor_user_id=None, threshold_days=90):
     audit_join = "audits.technician_id = technicians.id"
     if visibility:
         audit_join += " AND " + " AND ".join(visibility)
+
+    tech_where = []
+    if is_active_filter == "1":
+        tech_where.append("COALESCE(technicians.is_active, 1) = 1")
+    elif is_active_filter == "0":
+        tech_where.append("COALESCE(technicians.is_active, 1) = 0")
+    tech_where_sql = ("WHERE " + " AND ".join(tech_where)) if tech_where else ""
 
     rows = get_db().execute(
         f"""
@@ -9208,7 +9231,7 @@ def fetch_technician_coverage_stats(auditor_user_id=None, threshold_days=90):
         FROM technicians
         LEFT JOIN audits ON {audit_join}
         LEFT JOIN audit_items ON audit_items.audit_id = audits.id
-        WHERE COALESCE(technicians.is_active, 1) = 1
+        {tech_where_sql}
         GROUP BY technicians.id
         """,
         tuple(visibility_params),
@@ -9259,6 +9282,34 @@ def fetch_technician_coverage_stats(auditor_user_id=None, threshold_days=90):
         if previous is None or audit_date > previous[0]:
             last_result[technician_id] = (audit_date, row["result_status"])
 
+    # Último QC por técnico (cualquier auditor, scope oficial).
+    qc_where = []
+    qc_params = []
+    append_qc_visibility_filters(qc_where, qc_params)
+    qc_where_sql = ("WHERE " + " AND ".join(qc_where)) if qc_where else ""
+    qc_rows = get_db().execute(
+        f"""
+        SELECT
+            qc_sessions.technician_id AS technician_id,
+            MAX(qc_sessions.qc_date) AS last_qc_date,
+            COUNT(*) AS qc_count
+        FROM qc_sessions
+        {qc_where_sql}
+        GROUP BY qc_sessions.technician_id
+        """,
+        tuple(qc_params),
+    ).fetchall()
+
+    qc_by_technician = {}
+    for row in qc_rows:
+        technician_id = row["technician_id"]
+        if technician_id is None:
+            continue
+        qc_by_technician[technician_id] = {
+            "last_qc_date": (row["last_qc_date"] or "").strip() or None,
+            "qc_count": int(row["qc_count"] or 0),
+        }
+
     technicians = []
     bucket_counts = {"0-30": 0, "31-60": 0, "61-90": 0, "90+": 0, "never": 0}
     aging_values = []
@@ -9275,6 +9326,10 @@ def fetch_technician_coverage_stats(auditor_user_id=None, threshold_days=90):
             cartera_last_own.get(technician_id) if cartera_last_own is not None else None
         )
         days_since_own = _days_since_date(last_own_audit_date, today)
+        qc_info = qc_by_technician.get(technician_id) or {}
+        last_qc_date = qc_info.get("last_qc_date")
+        qc_count = int(qc_info.get("qc_count") or 0)
+        days_since_qc = _days_since_date(last_qc_date, today)
 
         items_count = int(row["items_count"] or 0)
         nc_count = int(row["nc_count"] or 0)
@@ -9314,6 +9369,9 @@ def fetch_technician_coverage_stats(auditor_user_id=None, threshold_days=90):
                 "days_since": days_since,
                 "last_own_audit_date": last_own_audit_date,
                 "days_since_own": days_since_own,
+                "last_qc_date": last_qc_date,
+                "days_since_qc": days_since_qc,
+                "qc_count": qc_count,
                 "last_audit_result": last_entry[1] if last_entry else None,
                 "audits_count": int(row["audits_count"] or 0),
                 "nc_count": nc_count,
@@ -9338,6 +9396,7 @@ def fetch_technician_coverage_stats(auditor_user_id=None, threshold_days=90):
     for item in technicians:
         item.pop("_rank", None)
 
+    # KPIs y gráfico: sobre el universo filtrado por estado (sin búsqueda ni paginación).
     summary = {
         "total_technicians": len(technicians),
         "never_audited": never_audited,
@@ -9354,11 +9413,53 @@ def fetch_technician_coverage_stats(auditor_user_id=None, threshold_days=90):
         {"key": "never", "label": "Nunca auditado", "count": bucket_counts["never"]},
     ]
 
+    # Listado: búsqueda (nombre o móvil) + paginación.
+    listed = technicians
+    if search_term:
+        listed = [
+            item
+            for item in technicians
+            if search_term in (item["name"] or "").upper()
+            or search_term in (item["employee_code"] or "").upper()
+        ]
+
+    listed_total = len(listed)
+    page_count = max(1, (listed_total + page_size - 1) // page_size) if listed_total else 1
+    if page > page_count:
+        page = page_count
+    offset = (page - 1) * page_size
+    page_rows = listed[offset:offset + page_size]
+
+    has_prev_page = page > 1
+    has_next_page = (offset + page_size) < listed_total
+
+    pages_window = []
+    if page_count <= 9:
+        pages_window = list(range(1, page_count + 1))
+    else:
+        pages_window.append(1)
+        if page - 2 > 2:
+            pages_window.append(None)
+        start = max(2, page - 2)
+        end = min(page_count - 1, page + 2)
+        for p in range(start, end + 1):
+            pages_window.append(p)
+        if page + 2 < page_count - 1:
+            pages_window.append(None)
+        pages_window.append(page_count)
+
     return {
         "scope": scope,
         "summary": summary,
         "buckets": buckets,
-        "technicians": technicians,
+        "technicians": page_rows,
+        "technicians_total": listed_total,
+        "page": page,
+        "page_size": page_size,
+        "page_count": page_count,
+        "has_prev_page": has_prev_page,
+        "has_next_page": has_next_page,
+        "pages_window": pages_window,
     }
 
 
