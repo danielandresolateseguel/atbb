@@ -2311,6 +2311,24 @@ def init_db_postgres():
         )
     except Exception:
         connection.rollback()
+
+    # Indices de apoyo para los paneles de desempeno/cobertura: agregan sobre
+    # audits / audit_items / audit_findings / qc_sessions y, sin ellos, PostgreSQL
+    # hace escaneos secuenciales que hacen que esas paginas tarden varios segundos.
+    for _statement in (
+        "CREATE INDEX IF NOT EXISTS idx_audits_technician_id ON audits (technician_id)",
+        "CREATE INDEX IF NOT EXISTS idx_audits_auditor_user_id ON audits (auditor_user_id)",
+        "CREATE INDEX IF NOT EXISTS idx_audits_scope_date ON audits (record_scope, audit_date)",
+        "CREATE INDEX IF NOT EXISTS idx_audit_items_audit_id ON audit_items (audit_id)",
+        "CREATE INDEX IF NOT EXISTS idx_audit_findings_audit_id ON audit_findings (audit_id)",
+        "CREATE INDEX IF NOT EXISTS idx_qc_sessions_technician_id ON qc_sessions (technician_id)",
+    ):
+        try:
+            cursor.execute(_statement)
+            connection.commit()
+        except Exception:
+            connection.rollback()
+
     _migrate_technicians_add_vehicle_id_postgres(connection, cursor)
     connection.commit()
     connection.close()

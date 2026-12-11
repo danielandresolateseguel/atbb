@@ -535,6 +535,7 @@
                                 url.searchParams.set("cov_bucket", bucket.key);
                                 url.searchParams.delete("cov_page");
                             }
+                            if (window.PageLoader) { window.PageLoader.show(); }
                             window.location.href = url.toString();
                         }
                     }
