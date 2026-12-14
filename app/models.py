@@ -3463,9 +3463,18 @@ def run_tbx_comparison(rows, comp_date, uploaded_by_user=None, uploaded_by_name=
         si_id = si.get("id")
         si_gene = {}
         si_seri = {}
+        # Códigos serializados (que aparecen en si_ot_equipos): se comparan por
+        # serial en el bloque SERI, no como GENE. Si no se excluyen, un material
+        # serializado (ej. una ONT) figura a la vez como material y como equipo
+        # y genera un falso "sobra en SI".
+        serialized_codes = {
+            str(e.get("material"))
+            for e in eq_by_id.get(si_id, [])
+            if e.get("material") is not None and str(e.get("material")).strip()
+        }
         for m in mat_by_id.get(si_id, []):
             code = None if m.get("material") is None else str(m.get("material"))
-            if not code:
+            if not code or code in serialized_codes:
                 continue
             qty = _tbx_to_float(m.get("cantidad"))
             cur = si_gene.get(code)
