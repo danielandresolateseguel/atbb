@@ -24,7 +24,9 @@
             Descarga de materiales — diferencias TBX / SI
         </h1>
         <p style="margin:6px 0 0;color:#e2e8f0;line-height:1.4;font-weight:600;">
-            Se compara la descarga informada en TBX contra lo cargado en el Sistema Integral para detectar en qué OT el material no coincide.
+            El detalle de materiales de TBX se <b>acumula por OT entre subidas</b>: cada OT se compara contra
+            todo lo descargado, sin importar el día. Así una descarga registrada en TBX un día distinto al de la
+            OT deja de figurar como diferencia.
         </p>
     </div>
 
@@ -48,7 +50,6 @@
         <form method="POST" action="{{ url_for('main.si_ot_sync_now') }}" style="margin:0;">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <input type="hidden" name="next" value="comparativa">
-            <input type="hidden" name="comp_date" value="{{ comp_date }}">
             <button type="submit" style="background:#2563eb;color:#fff;border:0;border-radius:10px;padding:10px 16px;font-weight:700;font-size:14px;cursor:pointer;">
                 Sincronizar ahora
             </button>
@@ -63,8 +64,8 @@
     <div class="tbx-card" style="padding:16px;margin-bottom:18px;">
         <div style="font-size:13px;font-weight:800;color:#0f172a;margin-bottom:4px;">Subir descarga de TBX</div>
         <div style="font-size:12px;color:#475569;font-weight:600;margin-bottom:12px;">
-            El archivo <b>no se guarda</b>: se lee, se compara y solo se conserva el resultado del día.
-            Si volvés a subir la misma fecha, reemplaza la comparativa anterior.
+            El archivo <b>no se guarda</b>: se lee, se acumula por OT y se recalcula la comparativa.
+            Si volvés a subir la misma fecha, reemplaza lo aportado por esa fecha; las demás fechas se conservan.
         </div>
         <form method="POST" action="{{ url_for('main.si_comparativa_cargar') }}"
               enctype="multipart/form-data"
@@ -72,7 +73,7 @@
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <div>
                 <label style="font-size:13px;color:#0f172a;font-weight:700;display:block;margin-bottom:6px;">Fecha de la descarga</label>
-                <input type="date" name="comp_date" value="{{ comp_date }}"
+                <input type="date" name="comp_date"
                        style="width:100%;padding:11px 13px;border-radius:10px;border:1px solid #94a3b8;color:#0f172a;font-weight:500;">
             </div>
             <div>
@@ -88,27 +89,24 @@
         </form>
     </div>
 
-    {# Selector de día #}
-    {% if dates %}
-    <form method="GET" action="{{ url_for('main.si_comparativa') }}"
-          style="display:flex;align-items:end;gap:12px;flex-wrap:wrap;margin-bottom:16px;">
-        <div>
-            <label style="font-size:13px;color:#0f172a;font-weight:700;display:block;margin-bottom:6px;">Comparativa del día</label>
-            <select name="comp_date" onchange="this.form.submit()"
-                    style="padding:11px 13px;border-radius:10px;border:1px solid #94a3b8;color:#0f172a;font-weight:600;min-width:240px;">
-                {% for d in dates %}
-                    <option value="{{ d.comp_date }}" {% if d.comp_date == comp_date %}selected{% endif %}>
-                        {{ d.comp_date }} — {{ d.mismatch_ots }} OT con diferencias
-                    </option>
-                {% endfor %}
-            </select>
-        </div>
-        <a class="button button-secondary" style="padding:11px 16px;background:#f8fafc;" href="{{ url_for('main.si_comparativa') }}">Actualizar</a>
-    </form>
+    {% if has_comparison %}
+    {# Datos de la última carga #}
+    {% if last_run %}
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px;font-size:12px;color:#475569;font-weight:600;">
+        <span style="background:#eef2ff;border:1px solid #c7d2fe;border-radius:999px;padding:5px 12px;color:#3730a3;">
+            Última carga: {{ last_run.comp_date }}
+        </span>
+        {% if last_run.source_filename %}
+        <span style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#334155;">{{ last_run.source_filename }}</span>
+        {% endif %}
+        {% if last_run.created_at %}
+        <span>· {{ last_run.created_at }}</span>
+        {% endif %}
+        <span>· {{ last_run.total_ots or 0 }} OT acumuladas</span>
+    </div>
     {% endif %}
 
-    {% if has_comparison %}
-    {# KPIs #}
+    {# KPIs (estado actual acumulado) #}
     {% set por_tipo = summary.por_tipo or {} %}
     <div class="tbx-stats-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:18px;">
         <div style="background:linear-gradient(135deg,#ffe4e6,#fff1f2);border:1px solid #fecdd3;border-radius:14px;padding:14px 16px;">
@@ -135,16 +133,11 @@
             <div style="font-size:12px;color:#92400e;font-weight:600;text-transform:uppercase;letter-spacing:.06em;">Código distinto</div>
             <div style="font-size:26px;font-weight:800;color:#78350f;margin-top:6px;">{{ por_tipo.get('codigo_distinto', 0) }}</div>
         </div>
-        <div style="background:linear-gradient(135deg,#e2e8f0,#f8fafc);border:1px solid #cbd5e1;border-radius:14px;padding:14px 16px;">
-            <div style="font-size:12px;color:#334155;font-weight:600;text-transform:uppercase;letter-spacing:.06em;">OT sin sincronizar</div>
-            <div style="font-size:26px;font-weight:800;color:#1e293b;margin-top:6px;">{{ por_tipo.get('ot_no_sincronizada', 0) }}</div>
-        </div>
     </div>
 
     {# Filtros #}
     <form method="GET" action="{{ url_for('main.si_comparativa') }}" class="tbx-search-grid"
           style="background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:14px 16px;display:grid;grid-template-columns:1fr 1fr 1fr auto;gap:12px;margin-bottom:16px;align-items:end;">
-        <input type="hidden" name="comp_date" value="{{ comp_date }}">
         <div>
             <label style="font-size:13px;color:#0f172a;font-weight:700;display:block;margin-bottom:6px;">Buscar OT</label>
             <input type="search" name="q" value="{{ q }}" placeholder="Ej: 07219174 o 07219174SA8419114"
@@ -172,7 +165,7 @@
         </div>
         <div style="display:flex;gap:8px;">
             <button type="submit" class="button button-secondary" style="padding:11px 16px;">🔎 Filtrar</button>
-            <a class="button button-secondary" style="padding:11px 16px;background:#f8fafc;" href="{{ url_for('main.si_comparativa', comp_date=comp_date) }}">Limpiar</a>
+            <a class="button button-secondary" style="padding:11px 16px;background:#f8fafc;" href="{{ url_for('main.si_comparativa') }}">Limpiar</a>
         </div>
     </form>
 
@@ -185,6 +178,9 @@
                 <div style="font-weight:800;color:#0f172a;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:16px;">{{ g.tbx_ot }}</div>
                 <div style="font-size:12px;color:#475569;font-weight:600;margin-top:2px;">
                     {% if g.si_ot %}SI: {{ g.si_ot }}{% else %}Sin OT en SI{% endif %}
+                </div>
+                <div style="font-size:11px;color:#64748b;font-weight:600;margin-top:2px;">
+                    Última descarga TBX: {{ g.last_comp_date or '—' }}{% if g.source_days and g.source_days > 1 %} · {{ g.source_days }} días{% endif %}
                 </div>
             </div>
             <div>
@@ -248,7 +244,7 @@
         <div style="font-size:48px;margin-bottom:10px;">✅</div>
         <div style="font-size:18px;font-weight:700;margin-bottom:6px;">Sin diferencias{% if q or centro or tipo %} con los filtros aplicados{% endif %}</div>
         <div style="font-size:13px;color:#475569;margin-top:4px;font-weight:600;">
-            No hay OT con diferencias de material para el {{ comp_date }}{% if q or centro or tipo %}. Probá limpiar los filtros.{% else %}.{% endif %}
+            No hay OT con diferencias de material en el estado acumulado{% if q or centro or tipo %}. Probá limpiar los filtros.{% else %}.{% endif %}
         </div>
     </div>
     {% endfor %}
@@ -257,11 +253,11 @@
     {% if total_pages and total_pages > 1 %}
     <div style="display:flex;gap:10px;justify-content:center;margin:20px 0;align-items:center;flex-wrap:wrap;">
         {% if page > 1 %}
-        <a class="button button-secondary" href="{{ url_for('main.si_comparativa', comp_date=comp_date, q=q, centro=centro, tipo=tipo, page=page-1) }}">← Pág. {{ page - 1 }}</a>
+        <a class="button button-secondary" href="{{ url_for('main.si_comparativa', q=q, centro=centro, tipo=tipo, page=page-1) }}">← Pág. {{ page - 1 }}</a>
         {% endif %}
         <span style="font-size:14px;color:#1e293b;font-weight:600;">Página <b>{{ page }}</b> de {{ total_pages }} · {{ total }} OT</span>
         {% if page < total_pages %}
-        <a class="button button-secondary" href="{{ url_for('main.si_comparativa', comp_date=comp_date, q=q, centro=centro, tipo=tipo, page=page+1) }}">Pág. {{ page + 1 }} →</a>
+        <a class="button button-secondary" href="{{ url_for('main.si_comparativa', q=q, centro=centro, tipo=tipo, page=page+1) }}">Pág. {{ page + 1 }} →</a>
         {% endif %}
     </div>
     {% endif %}
@@ -270,7 +266,7 @@
         <div style="font-size:48px;margin-bottom:10px;">📥</div>
         <div style="font-size:18px;font-weight:700;margin-bottom:6px;">Todavía no hay comparativas cargadas</div>
         <div style="font-size:13px;color:#475569;margin-top:4px;font-weight:600;">
-            Elegí una fecha y subí el archivo .xlsx de TBX para generar la comparativa del día.
+            Elegí la fecha de la descarga y subí el archivo .xlsx de TBX para generar la comparativa.
         </div>
     </div>
     {% endif %}

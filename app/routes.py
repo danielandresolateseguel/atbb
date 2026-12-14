@@ -275,7 +275,6 @@ from app.models import (
     fetch_si_ot_no_realizadas_stats,
     fetch_si_ot_no_realizadas_list,
     run_tbx_comparison,
-    fetch_tbx_comparison_dates,
     fetch_tbx_comparison_summary,
     fetch_tbx_comparison_centros,
     fetch_tbx_comparison_ots,
@@ -12459,11 +12458,7 @@ def si_ot_sync_now():
     if next_target == "no-realizadas":
         return redirect(url_for("main.si_ot_no_realizadas_list", sync="1"))
     if next_target == "comparativa":
-        params = {"sync": "1"}
-        comp_date = (request.form.get("comp_date") or "").strip()
-        if comp_date:
-            params["comp_date"] = comp_date
-        return redirect(url_for("main.si_comparativa", **params))
+        return redirect(url_for("main.si_comparativa", sync="1"))
     return redirect(url_for("main.si_ot_list", sync="1"))
 
 
@@ -12602,13 +12597,6 @@ def si_comparativa():
         pull_trigger = {"started": True, "reason": "manual"}
 
     supervisors = _tbx_comparison_supervisor_scope()
-    dates = fetch_tbx_comparison_dates(supervisors=supervisors)
-
-    comp_date = (request.args.get("comp_date") or "").strip() or None
-    if not comp_date and dates:
-        comp_date = dates[0]["comp_date"]
-    # Solo mostramos KPIs/listado si hay una comparativa guardada para esa fecha.
-    has_comparison = bool(comp_date) and any(d.get("comp_date") == comp_date for d in dates)
 
     q = (request.args.get("q") or "").strip() or None
     centro = (request.args.get("centro") or "").strip() or None
@@ -12618,22 +12606,21 @@ def si_comparativa():
     except (TypeError, ValueError):
         page = 1
 
-    summary = {"mismatch_ots": 0, "total_items": 0, "por_tipo": {}}
-    data = {"rows": [], "total": 0, "page": 1, "per_page": 50, "total_pages": 1}
-    centros = []
-    if comp_date:
-        summary = fetch_tbx_comparison_summary(comp_date, supervisors=supervisors)
-        data = fetch_tbx_comparison_ots(
-            comp_date, q=q, centro=centro, tipo=tipo, supervisors=supervisors,
-            page=page, per_page=50,
-        )
-        centros = fetch_tbx_comparison_centros(comp_date, supervisors=supervisors)
+    # Vista de estado ACTUAL: el detalle de TBX se acumula por OT entre subidas,
+    # así que no hay selector de día. `last_run` es la última carga registrada.
+    last_run = fetch_tbx_comparison_latest_summary()
+    has_comparison = bool(last_run)
+    summary = fetch_tbx_comparison_summary(supervisors=supervisors)
+    data = fetch_tbx_comparison_ots(
+        q=q, centro=centro, tipo=tipo, supervisors=supervisors,
+        page=page, per_page=50,
+    )
+    centros = fetch_tbx_comparison_centros(supervisors=supervisors)
 
     return render_template(
         "si_comparativa.html",
-        dates=dates,
-        comp_date=comp_date or "",
         has_comparison=has_comparison,
+        last_run=last_run,
         summary=summary,
         rows=data["rows"],
         total=data["total"],
@@ -12657,7 +12644,7 @@ def si_comparativa():
 
 @main.route("/si/comparativa/cargar", methods=["POST"])
 def si_comparativa_cargar():
-    """Sube el xlsx de TBX, corre la comparativa y guarda el resultado del día."""
+    """Sube el xlsx de TBX, acumula el detalle por OT y recalcula la comparativa."""
     if not _can_view_tbx_comparison():
         abort(403)
     if not validate_csrf_token(request.form.get("csrf_token")):
@@ -12673,7 +12660,7 @@ def si_comparativa_cargar():
         fieldnames, rows, meta = parse_tabular_upload(request.files.get("tbx_file"))
     except Exception as exc:
         flash(f"No se pudo leer el archivo: {exc}", "error")
-        return redirect(url_for("main.si_comparativa", comp_date=comp_date))
+        return redirect(url_for("main.si_comparativa"))
 
     user = current_user()
     try:
@@ -12687,12 +12674,12 @@ def si_comparativa_cargar():
     except Exception as exc:
         current_app.logger.exception("Error en comparativa TBX")
         flash(f"No se pudo procesar la comparativa: {exc}", "error")
-        return redirect(url_for("main.si_comparativa", comp_date=comp_date))
+        return redirect(url_for("main.si_comparativa"))
 
     flash(
-        f"Comparativa del {comp_date}: {result['mismatch_ots']} OT con diferencias "
-        f"de {result['total_ots']} OT analizadas.",
+        f"Descarga del {comp_date} procesada: {result['total_ots']} OT del archivo. "
+        f"Estado actual acumulado: {result['mismatch_ots_total']} OT con diferencias.",
         "success",
     )
-    return redirect(url_for("main.si_comparativa", comp_date=comp_date))
+    return redirect(url_for("main.si_comparativa"))
 
