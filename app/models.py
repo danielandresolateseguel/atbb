@@ -3268,13 +3268,6 @@ def _tbx_to_float(value):
         return 0.0
 
 
-def _tbx_to_int(value):
-    try:
-        return int(str(value).strip())
-    except (TypeError, ValueError):
-        return None
-
-
 def _tbx_ot_prefix(n_ot):
     """El NRO OT de TBX (ej. 07219174) es el prefijo de si_ot_realizadas.n_ot
     antes de "SA" (ej. 07219174SA8419114)."""
@@ -3418,30 +3411,12 @@ def run_tbx_comparison(rows, comp_date, uploaded_by_user=None, uploaded_by_name=
     items = []
     mismatch_ots = 0
     for ot in ots:
-        tbx_rows = tbx_by_ot[ot]
         si = si_map.get(ot)
         if not si:
-            first = tbx_rows[0]
-            items.append({
-                "tbx_ot": ot,
-                "si_ot": None,
-                "si_ot_id": None,
-                "centro": _tbx_to_int(first.get("cod_centro")),
-                "centro_desc": (first.get("centro") or "").strip() or None,
-                "tecnico": None,
-                "tecnico_nombre": None,
-                "supervisor": None,
-                "tipo_material": None,
-                "tipo_diferencia": "ot_no_sincronizada",
-                "material_codigo": None,
-                "material_desc": None,
-                "serial": None,
-                "cant_tbx": None,
-                "cant_si": None,
-                "detalle": "OT presente en TBX pero sin OT sincronizada en el Sistema Integral",
-            })
-            mismatch_ots += 1
+            # OT presente en TBX pero sin OT sincronizada en SI: por ahora se
+            # omite del cruce (no se reporta como diferencia).
             continue
+        tbx_rows = tbx_by_ot[ot]
 
         # Materiales del lado TBX. Los serializados (SERI) se omiten: se comparan
         # solo los materiales (GENE).
