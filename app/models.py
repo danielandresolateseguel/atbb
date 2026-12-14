@@ -3641,6 +3641,16 @@ def run_tbx_comparison(rows, comp_date, uploaded_by_user=None, uploaded_by_name=
     }
 
 
+def reset_tbx_comparison():
+    """Vacía el estado acumulado de la comparativa TBX (detalle de materiales,
+    diferencias y corridas). Pensado para que el admin pueda releer desde cero."""
+    db = get_db()
+    db.execute("DELETE FROM tbx_comparison_items")
+    db.execute("DELETE FROM tbx_ot_materials")
+    db.execute("DELETE FROM tbx_comparison_runs")
+    db.commit()
+
+
 def _tbx_scope_filter(where, params, supervisors, placeholder):
     """supervisors=None -> sin filtro (admin/gerente). Lista -> solo esos supervisores."""
     if supervisors is None:

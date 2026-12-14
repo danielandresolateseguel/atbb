@@ -87,6 +87,16 @@
                 </button>
             </div>
         </form>
+        {% if is_admin and has_comparison %}
+        <form method="POST" action="{{ url_for('main.si_comparativa_reiniciar') }}"
+              onsubmit="return confirm('¿Reiniciar la comparativa? Se vacía el estado acumulado (OT cargadas y diferencias). No afecta al Sistema Integral.');"
+              style="margin:14px 0 0;padding-top:12px;border-top:1px solid #f1f5f9;display:flex;justify-content:flex-end;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button type="submit" style="background:#fff;color:#b91c1c;border:1px solid #fecaca;border-radius:10px;padding:9px 16px;font-weight:700;font-size:13px;cursor:pointer;">
+                Reiniciar comparativa
+            </button>
+        </form>
+        {% endif %}
     </div>
 
     {% if has_comparison %}

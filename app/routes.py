@@ -279,6 +279,7 @@ from app.models import (
     fetch_tbx_comparison_centros,
     fetch_tbx_comparison_ots,
     fetch_tbx_comparison_latest_summary,
+    reset_tbx_comparison,
     TBX_TIPO_DIFERENCIA_LABELS,
 )
 from app.si_pull import (
@@ -12681,5 +12682,22 @@ def si_comparativa_cargar():
         f"Estado actual acumulado: {result['mismatch_ots_total']} OT con diferencias.",
         "success",
     )
+    return redirect(url_for("main.si_comparativa"))
+
+
+@main.route("/si/comparativa/reiniciar", methods=["POST"])
+def si_comparativa_reiniciar():
+    """Vacía el estado acumulado de la comparativa TBX (solo admin)."""
+    if not is_admin():
+        abort(403)
+    if not validate_csrf_token(request.form.get("csrf_token")):
+        flash("Token inválido. Refrescá la página y volvé a intentar.", "error")
+        return redirect(url_for("main.si_comparativa"))
+    try:
+        reset_tbx_comparison()
+        flash("Comparativa reiniciada: el estado acumulado quedó vacío.", "success")
+    except Exception as exc:
+        current_app.logger.exception("Error al reiniciar la comparativa TBX")
+        flash(f"No se pudo reiniciar la comparativa: {exc}", "error")
     return redirect(url_for("main.si_comparativa"))
 
