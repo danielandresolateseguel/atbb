@@ -3574,7 +3574,7 @@ def run_tbx_comparison(rows, comp_date, uploaded_by_user=None, uploaded_by_name=
     if file_ots:
         marks = ", ".join([placeholder] * len(file_ots))
         for rr in db.execute(
-            "SELECT tbx_ot, material_codigo, descripcion, SUM(cantidad) AS cantidad "
+            "SELECT tbx_ot, material_codigo, MAX(descripcion) AS descripcion, SUM(cantidad) AS cantidad "
             f"FROM tbx_ot_materials WHERE tbx_ot IN ({marks}) GROUP BY tbx_ot, material_codigo",
             file_ots,
         ).fetchall():
