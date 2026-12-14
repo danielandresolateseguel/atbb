@@ -3399,7 +3399,10 @@ def run_tbx_comparison(rows, comp_date, uploaded_by_user=None, uploaded_by_name=
         if si_ids:
             marks = ", ".join([placeholder] * len(si_ids))
             for mr in db.execute(
-                f"SELECT id_ot, material, cantidad FROM si_ot_materiales WHERE id_ot IN ({marks})",
+                "SELECT om.id_ot, om.material, om.cantidad, m.descri AS material_desc "
+                "FROM si_ot_materiales om "
+                "LEFT JOIN si_materiales m ON m.id_material = om.material "
+                f"WHERE om.id_ot IN ({marks})",
                 si_ids,
             ).fetchall():
                 d = _tbx_row_dict(mr)
@@ -3476,12 +3479,20 @@ def run_tbx_comparison(rows, comp_date, uploaded_by_user=None, uploaded_by_name=
             code = None if m.get("material") is None else str(m.get("material"))
             if not code or code in serialized_codes:
                 continue
+            desc = (m.get("material_desc") or "").strip()
+            desc_up = desc.upper()
+            # Materiales que TBX no descarga (ej. "EQUIPO DEL CLIENTE"): no son diferencias.
+            if code == "1111" or "EQUIPO DEL CLIENTE" in desc_up:
+                continue
+            # Materiales serializados (ONT, DECO, ...): no se comparan como GENE.
+            if "SERIAL" in desc_up:
+                continue
             qty = _tbx_to_float(m.get("cantidad"))
             cur = si_gene.get(code)
             if cur:
                 cur["qty"] += qty
             else:
-                si_gene[code] = {"qty": qty, "desc": None, "serial": None}
+                si_gene[code] = {"qty": qty, "desc": desc or None, "serial": None}
         for e in eq_by_id.get(si_id, []):
             serial = (e.get("serial") or "").strip()
             if not serial:
