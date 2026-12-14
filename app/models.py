@@ -3443,33 +3443,30 @@ def run_tbx_comparison(rows, comp_date, uploaded_by_user=None, uploaded_by_name=
             mismatch_ots += 1
             continue
 
-        # Materiales del lado TBX
+        # Materiales del lado TBX. Los serializados (SERI) se omiten: se comparan
+        # solo los materiales (GENE).
         tbx_gene = {}
-        tbx_seri = {}
         for r in tbx_rows:
             if (r.get("tipo_descarga") or "").strip().lower() == "sin descarga":
                 continue
-            tipo = (r.get("tipo_material") or "").strip().upper()
+            if (r.get("tipo_material") or "").strip().upper() == "SERI":
+                continue
             cod = (r.get("cod_material") or "").strip()
             if not cod or cod.upper() in {"NODESC", "NO_DESC"}:
                 continue
             qty = _tbx_to_float(r.get("cantidad"))
             desc = (r.get("nombre_material") or "").strip() or None
-            bucket = tbx_seri if tipo == "SERI" else tbx_gene
-            cur = bucket.get(cod)
+            cur = tbx_gene.get(cod)
             if cur:
                 cur["qty"] += qty
             else:
-                bucket[cod] = {"qty": qty, "desc": desc, "serial": (cod if tipo == "SERI" else None)}
+                tbx_gene[cod] = {"qty": qty, "desc": desc, "serial": None}
 
         # Materiales del lado SI
         si_id = si.get("id")
         si_gene = {}
-        si_seri = {}
-        # Códigos serializados (que aparecen en si_ot_equipos): se comparan por
-        # serial en el bloque SERI, no como GENE. Si no se excluyen, un material
-        # serializado (ej. una ONT) figura a la vez como material y como equipo
-        # y genera un falso "sobra en SI".
+        # Códigos serializados (que aparecen en si_ot_equipos): se omiten del
+        # cruce, ya que los equipos serializados no se comparan.
         serialized_codes = {
             str(e.get("material"))
             for e in eq_by_id.get(si_id, [])
@@ -3493,15 +3490,6 @@ def run_tbx_comparison(rows, comp_date, uploaded_by_user=None, uploaded_by_name=
                 cur["qty"] += qty
             else:
                 si_gene[code] = {"qty": qty, "desc": desc or None, "serial": None}
-        for e in eq_by_id.get(si_id, []):
-            serial = (e.get("serial") or "").strip()
-            if not serial:
-                continue
-            cur = si_seri.get(serial)
-            if cur:
-                cur["qty"] += 1.0
-            else:
-                si_seri[serial] = {"qty": 1.0, "desc": None, "serial": serial}
 
         tec_nombre = " ".join(
             x for x in [(si.get("tec_nombre") or "").strip(), (si.get("tec_apellido") or "").strip()] if x
@@ -3518,12 +3506,11 @@ def run_tbx_comparison(rows, comp_date, uploaded_by_user=None, uploaded_by_name=
         }
 
         ot_diffs = []
-        for tipo_material, tbx_set, si_set in (("GENE", tbx_gene, si_gene), ("SERI", tbx_seri, si_seri)):
-            for d in _tbx_compare_sets(tbx_set, si_set):
-                row = dict(common)
-                row.update(d)
-                row["tipo_material"] = tipo_material
-                ot_diffs.append(row)
+        for d in _tbx_compare_sets(tbx_gene, si_gene):
+            row = dict(common)
+            row.update(d)
+            row["tipo_material"] = "GENE"
+            ot_diffs.append(row)
 
         if ot_diffs:
             mismatch_ots += 1
