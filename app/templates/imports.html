@@ -5,10 +5,11 @@
 {% block content %}
 <section class="hero">
     <div>
-        <p class="eyebrow">Carga inicial</p>
-        <h2>Importar datos operativos desde CSV o XLSX</h2>
+        <p class="eyebrow">Datos operativos</p>
+        <h2>Importar y sincronizar datos</h2>
         <p class="hero-copy">
-            Usa esta pantalla para cargar datos reales de la empresa y reemplazar progresivamente la informacion demo del MVP.
+            Sincronizá almacenes, stock de materiales, equipos serializados y técnicos directo desde el Sistema Integral,
+            o importá manualmente un archivo CSV o XLSX cuando haga falta.
         </p>
     </div>
 </section>
@@ -44,7 +45,7 @@
     </article>
 </section>
 
-{# Sincronizacion de stock directo desde el Sistema Integral #}
+{# 1) Sincronizacion directa desde el Sistema Integral #}
 {% set stock_syncing = stock_pull_state.running or stock_pull_trigger.started %}
 <section style="background:#0f172a;border:1px solid #1e293b;border-radius:14px;padding:14px 18px;margin-bottom:18px;display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;">
     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
@@ -55,7 +56,7 @@
         {% elif stock_pull_state.last_status == 'error' %}
         <span style="font-size:12px;font-weight:700;color:#f87171;" title="{{ stock_pull_state.last_error or 'Sin detalle' }}">· último intento con error: {{ (stock_pull_state.last_error or 'sin detalle')[:200] }}</span>
         {% endif %}
-        <span style="font-size:12px;color:#94a3b8;">Trae almacenes, stock de materiales y equipos serializados.</span>
+        <span style="font-size:12px;color:#94a3b8;">Trae almacenes, stock de materiales, equipos serializados y técnicos nuevos.</span>
     </div>
     {% if can_import %}
         {% if stock_syncing %}
@@ -76,145 +77,19 @@
 <script>setTimeout(function () { window.location.href = "{{ url_for('main.imports') }}"; }, 15000);</script>
 {% endif %}
 
+{# 2) Importador manual + 3) Exportar/reimportar tecnicos #}
 <section class="card import-layout">
-    <div class="import-info">
-        <div class="section-heading">
-            <div>
-                <p class="eyebrow">Plantillas</p>
-                <h3>Formatos recomendados</h3>
-            </div>
-        </div>
-        <p class="hero-copy">
-            Descarga estas plantillas y envialas a la empresa para recibir los datos en un formato listo para importar.
-        </p>
-        <p class="hero-copy" style="margin-top: 4px; font-size: 0.92em; color:#475569;">
-            👉 <strong>Recomendado:</strong> usá el formato <strong>Excel (.xlsx)</strong> para que los supervisores lo completen cómodamente. El CSV está disponible si lo preferís.
-        </p>
-
-        <div style="margin-top: 18px; padding: 18px; border: 1px solid #BFDBFE; background: #EFF6FF; border-radius: 14px;">
-            <div style="font-weight: 700; color: #1E3A8A; font-size: 1.02em; margin-bottom: 4px;">⚡ Exportar datos actuales de técnicos</div>
-            <p style="margin: 4px 0 12px 0; color: #1E40AF; font-size: 0.92em;">
-                Descarga un archivo <strong>con TODOS los técnicos ya cargados</strong> y todas sus columnas completadas.
-                Se lo enviás al supervisor, él sólo edita/agrega lo que necesite, y después lo volvés a importar.
-                {% if technicians_count %}<strong style="color:#1D4ED8;">Actualmente hay {{ technicians_count }} técnicos.</strong>{% endif %}
-            </p>
-            <div style="display: flex; flex-wrap: wrap; gap: 10px;">
-                <a class="button button-primary" href="{{ url_for('main.export_technicians_xlsx') }}" style="font-weight:700;">📊 Exportar Excel .xlsx <span style="font-weight: 400; opacity: 0.9; font-size:0.88em;">(recomendado)</span></a>
-                <a class="button button-secondary" href="{{ url_for('main.export_technicians_csv') }}">📄 Exportar CSV</a>
-            </div>
-        </div>
-
-        {% if is_admin %}
-        <div style="margin-top: 14px; padding: 18px; border: 1px solid #FCD34D; background: #FFFBEB; border-radius: 14px;">
-            <div style="font-weight: 700; color: #92400E; font-size: 1.02em; margin-bottom: 4px;">🧩 Completar técnicos desde el Sistema Integral</div>
-            <p style="margin: 4px 0 12px 0; color:#78350F; font-size: 0.92em;">
-                Agrega a la maestra los técnicos que ya existen como móvil en el SI y faltan (por eso no aparecen al
-                crear un <strong>QC</strong> o una <strong>Auditoría Service</strong>), limpia los legajos con sufijo
-                decimal (<code>206.0</code> → <code>206</code>) y vincula cada móvil con su técnico.
-            </p>
-            <form method="POST" action="{{ url_for('main.admin_backfill_technicians') }}" style="margin:0;"
-                  onsubmit="return confirm('¿Aplicar el backfill de técnicos ahora?');">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <button type="submit" class="button button-secondary" style="font-weight:700;">
-                    🧩 Completar técnicos faltantes
-                </button>
-            </form>
-        </div>
-        {% endif %}
-
-        <div class="template-groups" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; margin-top: 18px;">
-            <div class="template-group" style="padding: 16px; border: 1px solid #E5E7EB; border-radius: 12px; background: #F8FAFC;">
-                <div style="font-weight: 700; margin-bottom: 10px; color: #0f172a;">👷 Técnicos + Tarjeta</div>
-                <div class="button-row" style="gap: 8px;">
-                    <a class="button button-primary" href="{{ url_for('static', filename='templates/tecnicos_template.xlsx') }}">📊 Excel .xlsx</a>
-                    <a class="button button-secondary" href="{{ url_for('static', filename='templates/tecnicos_template.csv') }}">📄 CSV</a>
-                </div>
-            </div>
-            <div class="template-group" style="padding: 16px; border: 1px solid #E5E7EB; border-radius: 12px; background: #F8FAFC;">
-                <div style="font-weight: 700; margin-bottom: 10px; color: #0f172a;">🚚 Vehículos</div>
-                <div class="button-row" style="gap: 8px;">
-                    <a class="button button-primary" href="{{ url_for('static', filename='templates/vehiculos_template.xlsx') }}">📊 Excel .xlsx</a>
-                    <a class="button button-secondary" href="{{ url_for('static', filename='templates/vehiculos_template.csv') }}">📄 CSV</a>
-                </div>
-            </div>
-            <div class="template-group" style="padding: 16px; border: 1px solid #E5E7EB; border-radius: 12px; background: #F8FAFC;">
-                <div style="font-weight: 700; margin-bottom: 10px; color: #0f172a;">📦 Stock de materiales</div>
-                <div class="button-row" style="gap: 8px;">
-                    <a class="button button-primary" href="{{ url_for('static', filename='templates/material_stock_template.xlsx') }}">📊 Excel .xlsx</a>
-                    <a class="button button-secondary" href="{{ url_for('static', filename='templates/material_stock_template.csv') }}">📄 CSV</a>
-                </div>
-            </div>
-        </div>
-
-        <div class="guide-list">
-            <article class="guide-card">
-                <strong>Técnicos (tarjeta de presentación)</strong>
-                <p>Columnas recomendadas: <code>employee_code</code> (legajo), <code>name</code>, <code>phone</code>, <code>commune</code>, <code>team</code>, <code>centro</code>, <code>empresa</code>, <code>sindicato</code>, <code>supervisor</code>, <code>patente</code>, <code>grupo_sanguineo</code>, <code>art</code>, <code>numero_emergencia</code>, <code>alergias</code>, <code>activo</code>, <code>movil</code>. Si el legajo existe, actualiza; si no, crea.</p>
-            </article>
-            <article class="guide-card">
-                <strong>Vehículos</strong>
-                <p>Columnas mínimas: <code>plate</code>, <code>brand</code>, <code>model</code>.</p>
-            </article>
-            <article class="guide-card">
-                <strong>Stock materiales</strong>
-                <p>Formato matriz: primera columna <code>Material</code>, luego una columna por móvil técnico como <code>600</code>, <code>606</code> y opcional <code>Total</code>.</p>
-            </article>
-            <article class="guide-card">
-                <strong>Almacenes</strong>
-                <p>Archivo padrón con columnas como <code>CODIGO</code>, <code>USUARIO</code>, <code>DESCRIPCION</code>, <code>CENTRO</code>, <code>TIPO DE ALMACEN</code> y <code>HABILITADO</code>.</p>
-            </article>
-            <article class="guide-card">
-                <strong>Equipos</strong>
-                <p>Archivo serializado con <code>Centro</code>, <code>Código Almacén</code>, <code>Almacén</code>, <code>Código Material</code>, <code>Material</code> y <code>Serial</code>.</p>
-            </article>
-            <article class="guide-card">
-                <strong>Actualización</strong>
-                <p>Si el código del técnico, el móvil, el almacén o el serial ya existen, la app reutiliza ese registro y actualiza la información importada.</p>
-            </article>
-        </div>
-
-        {% if materials_summary %}
-            <div class="guide-list">
-                {% for material in materials_summary %}
-                    <article class="guide-card">
-                        <strong>{{ material["material_name"] }}</strong>
-                        <p>Código: {{ material["material_code"] or "sin código" }} | Stock total: {{ material["total_quantity"]|round(0)|int }} | Móviles: {{ material["mobile_count"] }}</p>
-                    </article>
-                {% endfor %}
-            </div>
-        {% endif %}
-
-        {% if storage_locations_summary %}
-            <div class="guide-list">
-                {% for storage in storage_locations_summary %}
-                    <article class="guide-card">
-                        <strong>{{ storage["center_name"] }} | {{ storage["warehouse_code"] }}</strong>
-                        <p>{{ storage["warehouse_name"] }} | Usuario: {{ storage["user_name"] or "sin usuario" }} | Tipo: {{ storage["warehouse_type"] or "sin tipo" }}</p>
-                    </article>
-                {% endfor %}
-            </div>
-        {% endif %}
-
-        {% if equipment_summary %}
-            <div class="guide-list">
-                {% for equipment in equipment_summary %}
-                    <article class="guide-card">
-                        <strong>{{ equipment["material_name"] }}</strong>
-                        <p>Centro: {{ equipment["center_name"] }} | Almacén: {{ equipment["warehouse_code"] }} | Seriales: {{ equipment["serial_count"] }}</p>
-                    </article>
-                {% endfor %}
-            </div>
-        {% endif %}
-    </div>
-
     <form method="post" enctype="multipart/form-data" class="import-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <div class="section-heading">
             <div>
                 <p class="eyebrow">Importador</p>
-                <h3>Subir archivo CSV o XLSX</h3>
+                <h3>Importar archivo CSV o XLSX</h3>
             </div>
         </div>
+        <p class="hero-copy">
+            Elegí el tipo de dato y subí el archivo. Si el registro ya existe se actualiza; si no, se crea.
+        </p>
 
         <label>
             <span>Tipo de archivo</span>
@@ -247,8 +122,171 @@
             </section>
         {% endif %}
     </form>
+
+    <div class="import-info">
+        <div class="section-heading">
+            <div>
+                <p class="eyebrow">Técnicos</p>
+                <h3>Exportar y reimportar</h3>
+            </div>
+        </div>
+        <p class="hero-copy">
+            Descargá un archivo <strong>con TODOS los técnicos ya cargados</strong> y todas sus columnas completadas.
+            Se lo enviás al supervisor, él sólo edita/agrega lo que necesite, y después lo volvés a importar.
+            {% if technicians_count %}<strong style="color:#1D4ED8;">Actualmente hay {{ technicians_count }} técnicos.</strong>{% endif %}
+        </p>
+        <div class="button-row">
+            <a class="button button-primary" href="{{ url_for('main.export_technicians_xlsx') }}" style="font-weight:700;">📊 Exportar Excel .xlsx <span style="font-weight: 400; opacity: 0.9; font-size:0.88em;">(recomendado)</span></a>
+            <a class="button button-secondary" href="{{ url_for('main.export_technicians_csv') }}">📄 Exportar CSV</a>
+        </div>
+    </div>
 </section>
 
+{# 4) Contenido de referencia y herramientas (colapsado) #}
+<details class="findings-advanced-toggle" style="margin-bottom:18px;">
+    <summary>
+        <span>⚙️ Avanzado: plantillas, guía de columnas, completar técnicos y resúmenes de datos</span>
+    </summary>
+    <div style="display:grid; gap:18px; padding:10px 8px 8px;">
+
+        <div>
+            <div class="section-heading">
+                <div>
+                    <p class="eyebrow">Plantillas</p>
+                    <h3>Formatos descargables</h3>
+                </div>
+            </div>
+            <p class="hero-copy">
+                Descarga estas plantillas y envialas a la empresa para recibir los datos en un formato listo para importar.
+                👉 <strong>Recomendado:</strong> usá el formato <strong>Excel (.xlsx)</strong> para que los supervisores lo completen cómodamente.
+            </p>
+
+            <div class="template-groups" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; margin-top: 14px;">
+                <div class="template-group" style="padding: 16px; border: 1px solid #E5E7EB; border-radius: 12px; background: #F8FAFC;">
+                    <div style="font-weight: 700; margin-bottom: 10px; color: #0f172a;">👷 Técnicos + Tarjeta</div>
+                    <div class="button-row" style="gap: 8px;">
+                        <a class="button button-primary" href="{{ url_for('static', filename='templates/tecnicos_template.xlsx') }}">📊 Excel .xlsx</a>
+                        <a class="button button-secondary" href="{{ url_for('static', filename='templates/tecnicos_template.csv') }}">📄 CSV</a>
+                    </div>
+                </div>
+                <div class="template-group" style="padding: 16px; border: 1px solid #E5E7EB; border-radius: 12px; background: #F8FAFC;">
+                    <div style="font-weight: 700; margin-bottom: 10px; color: #0f172a;">🚚 Vehículos</div>
+                    <div class="button-row" style="gap: 8px;">
+                        <a class="button button-primary" href="{{ url_for('static', filename='templates/vehiculos_template.xlsx') }}">📊 Excel .xlsx</a>
+                        <a class="button button-secondary" href="{{ url_for('static', filename='templates/vehiculos_template.csv') }}">📄 CSV</a>
+                    </div>
+                </div>
+                <div class="template-group" style="padding: 16px; border: 1px solid #E5E7EB; border-radius: 12px; background: #F8FAFC;">
+                    <div style="font-weight: 700; margin-bottom: 10px; color: #0f172a;">📦 Stock de materiales</div>
+                    <div class="button-row" style="gap: 8px;">
+                        <a class="button button-primary" href="{{ url_for('static', filename='templates/material_stock_template.xlsx') }}">📊 Excel .xlsx</a>
+                        <a class="button button-secondary" href="{{ url_for('static', filename='templates/material_stock_template.csv') }}">📄 CSV</a>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        {% if is_admin %}
+        <div style="padding: 18px; border: 1px solid #FCD34D; background: #FFFBEB; border-radius: 14px;">
+            <div style="font-weight: 700; color: #92400E; font-size: 1.02em; margin-bottom: 4px;">🧩 Completar técnicos desde el Sistema Integral</div>
+            <p style="margin: 4px 0 12px 0; color:#78350F; font-size: 0.92em;">
+                Agrega a la maestra los técnicos que ya existen como móvil en el SI y faltan (por eso no aparecen al
+                crear un <strong>QC</strong> o una <strong>Auditoría Service</strong>), limpia los legajos con sufijo
+                decimal (<code>206.0</code> → <code>206</code>) y vincula cada móvil con su técnico.
+                El sync de stock ya lo hace automáticamente; usá este botón sólo si necesitás forzarlo sin sincronizar stock.
+            </p>
+            <form method="POST" action="{{ url_for('main.admin_backfill_technicians') }}" style="margin:0;"
+                  onsubmit="return confirm('¿Aplicar el backfill de técnicos ahora?');">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="button button-secondary" style="font-weight:700;">
+                    🧩 Completar técnicos faltantes
+                </button>
+            </form>
+        </div>
+        {% endif %}
+
+        <div>
+            <div class="section-heading">
+                <div>
+                    <p class="eyebrow">Referencia</p>
+                    <h3>Columnas por tipo de archivo</h3>
+                </div>
+            </div>
+            <div class="guide-list">
+                <article class="guide-card">
+                    <strong>Técnicos (tarjeta de presentación)</strong>
+                    <p>Columnas recomendadas: <code>employee_code</code> (legajo), <code>name</code>, <code>phone</code>, <code>commune</code>, <code>team</code>, <code>centro</code>, <code>empresa</code>, <code>sindicato</code>, <code>supervisor</code>, <code>patente</code>, <code>grupo_sanguineo</code>, <code>art</code>, <code>numero_emergencia</code>, <code>alergias</code>, <code>activo</code>, <code>movil</code>. Si el legajo existe, actualiza; si no, crea.</p>
+                </article>
+                <article class="guide-card">
+                    <strong>Vehículos</strong>
+                    <p>Columnas mínimas: <code>plate</code>, <code>brand</code>, <code>model</code>.</p>
+                </article>
+                <article class="guide-card">
+                    <strong>Stock materiales</strong>
+                    <p>Formato matriz: primera columna <code>Material</code>, luego una columna por móvil técnico como <code>600</code>, <code>606</code> y opcional <code>Total</code>.</p>
+                </article>
+                <article class="guide-card">
+                    <strong>Almacenes</strong>
+                    <p>Archivo padrón con columnas como <code>CODIGO</code>, <code>USUARIO</code>, <code>DESCRIPCION</code>, <code>CENTRO</code>, <code>TIPO DE ALMACEN</code> y <code>HABILITADO</code>. El sync del SI ya trae estos datos.</p>
+                </article>
+                <article class="guide-card">
+                    <strong>Equipos</strong>
+                    <p>Archivo serializado con <code>Centro</code>, <code>Código Almacén</code>, <code>Almacén</code>, <code>Código Material</code>, <code>Material</code> y <code>Serial</code>. El sync del SI ya trae estos datos.</p>
+                </article>
+                <article class="guide-card">
+                    <strong>Actualización</strong>
+                    <p>Si el código del técnico, el móvil, el almacén o el serial ya existen, la app reutiliza ese registro y actualiza la información importada.</p>
+                </article>
+            </div>
+        </div>
+
+        {% if materials_summary or storage_locations_summary or equipment_summary %}
+        <div>
+            <div class="section-heading">
+                <div>
+                    <p class="eyebrow">Datos actuales</p>
+                    <h3>Resúmenes (últimos 15)</h3>
+                </div>
+            </div>
+
+            {% if materials_summary %}
+                <div class="guide-list">
+                    {% for material in materials_summary %}
+                        <article class="guide-card">
+                            <strong>{{ material["material_name"] }}</strong>
+                            <p>Código: {{ material["material_code"] or "sin código" }} | Stock total: {{ material["total_quantity"]|round(0)|int }} | Móviles: {{ material["mobile_count"] }}</p>
+                        </article>
+                    {% endfor %}
+                </div>
+            {% endif %}
+
+            {% if storage_locations_summary %}
+                <div class="guide-list">
+                    {% for storage in storage_locations_summary %}
+                        <article class="guide-card">
+                            <strong>{{ storage["center_name"] }} | {{ storage["warehouse_code"] }}</strong>
+                            <p>{{ storage["warehouse_name"] }} | Usuario: {{ storage["user_name"] or "sin usuario" }} | Tipo: {{ storage["warehouse_type"] or "sin tipo" }}</p>
+                        </article>
+                    {% endfor %}
+                </div>
+            {% endif %}
+
+            {% if equipment_summary %}
+                <div class="guide-list">
+                    {% for equipment in equipment_summary %}
+                        <article class="guide-card">
+                            <strong>{{ equipment["material_name"] }}</strong>
+                            <p>Centro: {{ equipment["center_name"] }} | Almacén: {{ equipment["warehouse_code"] }} | Seriales: {{ equipment["serial_count"] }}</p>
+                        </article>
+                    {% endfor %}
+                </div>
+            {% endif %}
+        </div>
+        {% endif %}
+    </div>
+</details>
+
+{# 5) Seguimiento de importaciones (solo admin) #}
 {% if is_admin and import_batches %}
     <section class="card table-card">
         <div class="section-heading">
