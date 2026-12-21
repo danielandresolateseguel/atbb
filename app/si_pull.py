@@ -11,11 +11,13 @@ from flask import current_app
 
 from app.models import (
     apply_si_stock_snapshot,
+    backfill_technicians_from_si,
     get_db,
     is_postgres,
     mark_si_ot_no_realizadas_resueltas,
     upsert_si_ot_batch,
     upsert_si_ot_no_realizadas_batch,
+    upsert_si_tecnicos_catalog,
 )
 
 
@@ -997,6 +999,22 @@ def _fetch_stock_equipment_rows(cursor, include_scrap):
     return cursor.fetchall() or []
 
 
+def _fetch_stock_tecnicos(cursor):
+    """Catalogo de tecnicos del SI (nombre/apellido via DatosPersonales).
+
+    Se refresca junto con el stock para que la maestra de tecnicos se pueda
+    completar con los datos reales del SI sin depender del pull de OT.
+    """
+    cursor.execute(
+        """
+        SELECT t.n_tec, t.dni, t.coord, t.sup, t.Centro, d.nombre, d.apellido
+        FROM Tecnicos t
+        LEFT JOIN DatosPersonales d ON d.dni = t.dni
+        """
+    )
+    return _serialize_rows(cursor.fetchall() or [])
+
+
 def si_stock_pull_run(include_equipment=True):
     """Trae el stock actual del SI y lo aplica sobre las tablas de Auditoría."""
     if not current_app.config.get("SI_STOCK_PULL_ENABLED", True):
@@ -1048,6 +1066,7 @@ def si_stock_pull_run(include_equipment=True):
             equipment_rows = (
                 _fetch_stock_equipment_rows(cursor, include_scrap) if include_equipment else []
             )
+            tecnicos = _fetch_stock_tecnicos(cursor)
         finally:
             conn.close()
 
@@ -1055,11 +1074,27 @@ def si_stock_pull_run(include_equipment=True):
             almacenes, material_rows, equipment_rows, material_catalog
         )
 
+        # Refrescar el catalogo de tecnicos del SI y dar de alta los nuevos en
+        # la maestra `technicians` (los que ya aparecen como movil habilitado).
+        technicians = {}
+        catalog_error = None
+        try:
+            _, catalog_error = upsert_si_tecnicos_catalog(tecnicos)
+            technicians = backfill_technicians_from_si() or {}
+        except Exception:
+            current_app.logger.exception("si_stock_pull: backfill de tecnicos fallo")
+            catalog_error = catalog_error or "backfill de tecnicos fallo"
+
         finished_at = _utc_now_text()
         summary = {
             "almacenes": len(almacenes),
             "material_rows": len(material_rows),
             "equipment_rows": len(equipment_rows),
+            "tecnicos_catalog": len(tecnicos),
+            "technicians_created": len(technicians.get("created") or []),
+            "technicians_normalized": len(technicians.get("normalized") or []),
+            "technicians_relinked": technicians.get("relinked_count", 0),
+            "technicians_error": catalog_error,
             "include_equipment": bool(include_equipment),
             "include_scrap": include_scrap,
             "max_quantity": max_quantity,

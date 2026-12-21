@@ -2756,6 +2756,24 @@ def _si_upsert_catalog_isolated(catalog_name, rows, columns, pk_column):
     return count, None
 
 
+_SI_TECNICOS_COLUMNS = ("n_tec", "dni", "coord", "sup", "Centro", "nombre", "apellido")
+
+
+def upsert_si_tecnicos_catalog(rows):
+    """Refresca el catalogo `si_tecnicos` con los tecnicos traidos del SI.
+
+    Lo usa el pull de stock para mantener al dia el catalogo de tecnicos
+    (nombre, centro, supervisor) sin depender de un push externo con
+    `include_catalogs`. Devuelve (insertados, error).
+    """
+    count, err = _si_upsert_catalog_isolated(
+        "si_tecnicos", rows or [], list(_SI_TECNICOS_COLUMNS), "n_tec"
+    )
+    if count:
+        get_db().commit()
+    return count, err
+
+
 def upsert_si_ot_batch(payload):
     """Procesa un lote de OT + catálogos provenientes del Sistema Integral.
 

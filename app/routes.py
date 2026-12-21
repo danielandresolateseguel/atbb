@@ -8771,7 +8771,8 @@ def imports_sync_stock_now():
                 "Stock sincronizado: "
                 f"{applied.get('mobile_units', 0)} móviles, "
                 f"{applied.get('material_stock_rows', 0)} filas de stock, "
-                f"{applied.get('equipment_rows', 0)} equipos serializados.",
+                f"{applied.get('equipment_rows', 0)} equipos serializados, "
+                f"{summary.get('technicians_created', 0)} técnicos nuevos.",
                 "success",
             )
         except SIPullBusyError:
