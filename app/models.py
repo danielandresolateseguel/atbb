@@ -801,6 +801,21 @@ def _migrate_si_tecnicos_add_nombre_postgres(cursor):
                 pass
 
 
+def _purge_tbx_devolucion_materials(connection):
+    """Los materiales de devolución (ej. "FTE.P/DEVOLUCION") solo se descargan en
+    TBX y no impactan en el SI, por lo que no deben reportarse como diferencia.
+    Se purgan del detalle acumulado y de las diferencias ya persistidas."""
+    for stmt in (
+        "DELETE FROM tbx_ot_materials WHERE UPPER(descripcion) LIKE '%DEVOLUCION%'",
+        "DELETE FROM tbx_comparison_items WHERE UPPER(material_desc) LIKE '%DEVOLUCION%'",
+    ):
+        try:
+            connection.execute(stmt)
+            connection.commit()
+        except Exception:
+            connection.rollback()
+
+
 def init_db():
     if is_postgres():
         init_db_postgres()
@@ -1546,6 +1561,7 @@ def init_db():
     ensure_mobile_unit_codes_normalized_sqlite(connection)
     ensure_vehicle_unit_numbers_normalized_sqlite(connection)
     _migrate_technicians_add_vehicle_id_sqlite(connection)
+    _purge_tbx_devolucion_materials(connection)
     connection.commit()
     connection.close()
 
@@ -2494,6 +2510,7 @@ def init_db_postgres():
             connection.rollback()
 
     _migrate_technicians_add_vehicle_id_postgres(connection, cursor)
+    _purge_tbx_devolucion_materials(connection)
     connection.commit()
     connection.close()
 
@@ -3413,8 +3430,12 @@ def _tbx_gene_from_rows(tbx_rows):
         cod = (r.get("cod_material") or "").strip()
         if not cod or cod.upper() in {"NODESC", "NO_DESC"}:
             continue
-        qty = _tbx_to_float(r.get("cantidad"))
         desc = (r.get("nombre_material") or "").strip() or None
+        # Materiales de devolución (FTE.P/DEVOLUCION): solo se descargan en TBX,
+        # no impactan en el SI, por lo que no se reportan como diferencia.
+        if desc and "DEVOLUCION" in desc.upper():
+            continue
+        qty = _tbx_to_float(r.get("cantidad"))
         cur = gene.get(cod)
         if cur:
             cur["qty"] += qty
@@ -3663,12 +3684,32 @@ def _tbx_scope_filter(where, params, supervisors, placeholder):
     params.extend([(s or "").upper() for s in supervisors])
 
 
-def fetch_tbx_comparison_summary(supervisors=None):
+def _tbx_date_filter_clause(where, params, date_from, date_to, placeholder):
+    """Acota la comparativa a las OT que tuvieron descargas TBX dentro del rango
+    [date_from, date_to]. None en un extremo = sin límite de ese lado. Si ambos
+    son None no se aplica filtro (vista acumulada completa)."""
+    dfrom = (date_from or "").strip()
+    dto = (date_to or "").strip()
+    if not dfrom and not dto:
+        return
+    cond = "tbx_ot IN (SELECT DISTINCT tbx_ot FROM tbx_ot_materials WHERE 1 = 1"
+    if dfrom:
+        cond += " AND source_comp_date >= " + placeholder
+        params.append(dfrom)
+    if dto:
+        cond += " AND source_comp_date <= " + placeholder
+        params.append(dto)
+    cond += ")"
+    where.append(cond)
+
+
+def fetch_tbx_comparison_summary(supervisors=None, date_from=None, date_to=None):
     db = get_db()
     placeholder = "%s" if is_postgres() else "?"
     where = []
     params = []
     _tbx_scope_filter(where, params, supervisors, placeholder)
+    _tbx_date_filter_clause(where, params, date_from, date_to, placeholder)
     where_sql = (" WHERE " + " AND ".join(where)) if where else ""
     summary = {"mismatch_ots": 0, "total_items": 0, "por_tipo": {}}
     rows = db.execute(
@@ -3688,12 +3729,13 @@ def fetch_tbx_comparison_summary(supervisors=None):
     return summary
 
 
-def fetch_tbx_comparison_centros(supervisors=None):
+def fetch_tbx_comparison_centros(supervisors=None, date_from=None, date_to=None):
     db = get_db()
     placeholder = "%s" if is_postgres() else "?"
     where = []
     params = []
     _tbx_scope_filter(where, params, supervisors, placeholder)
+    _tbx_date_filter_clause(where, params, date_from, date_to, placeholder)
     where_sql = (" WHERE " + " AND ".join(where)) if where else ""
     try:
         rows = db.execute(
@@ -3712,7 +3754,8 @@ def fetch_tbx_comparison_centros(supervisors=None):
     return out
 
 
-def fetch_tbx_comparison_ots(q=None, centro=None, tipo=None, supervisors=None, page=1, per_page=50):
+def fetch_tbx_comparison_ots(q=None, centro=None, tipo=None, supervisors=None, page=1, per_page=50,
+                             date_from=None, date_to=None):
     db = get_db()
     placeholder = "%s" if is_postgres() else "?"
     where = []
@@ -3724,6 +3767,7 @@ def fetch_tbx_comparison_ots(q=None, centro=None, tipo=None, supervisors=None, p
         where.append("tipo_diferencia = " + placeholder)
         params.append(tipo)
     _tbx_scope_filter(where, params, supervisors, placeholder)
+    _tbx_date_filter_clause(where, params, date_from, date_to, placeholder)
     where_sql = (" WHERE " + " AND ".join(where)) if where else ""
     rows = db.execute(
         f"SELECT tbx_ot, si_ot, si_ot_id, centro, centro_desc, tecnico, tecnico_nombre, supervisor, "

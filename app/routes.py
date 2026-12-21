@@ -12602,6 +12602,8 @@ def si_comparativa():
     q = (request.args.get("q") or "").strip() or None
     centro = (request.args.get("centro") or "").strip() or None
     tipo = (request.args.get("tipo") or "").strip() or None
+    desde = (request.args.get("desde") or "").strip() or None
+    hasta = (request.args.get("hasta") or "").strip() or None
     try:
         page = int(request.args.get("page", 1))
     except (TypeError, ValueError):
@@ -12611,12 +12613,12 @@ def si_comparativa():
     # así que no hay selector de día. `last_run` es la última carga registrada.
     last_run = fetch_tbx_comparison_latest_summary()
     has_comparison = bool(last_run)
-    summary = fetch_tbx_comparison_summary(supervisors=supervisors)
+    summary = fetch_tbx_comparison_summary(supervisors=supervisors, date_from=desde, date_to=hasta)
     data = fetch_tbx_comparison_ots(
         q=q, centro=centro, tipo=tipo, supervisors=supervisors,
-        page=page, per_page=50,
+        page=page, per_page=50, date_from=desde, date_to=hasta,
     )
-    centros = fetch_tbx_comparison_centros(supervisors=supervisors)
+    centros = fetch_tbx_comparison_centros(supervisors=supervisors, date_from=desde, date_to=hasta)
 
     return render_template(
         "si_comparativa.html",
@@ -12633,6 +12635,8 @@ def si_comparativa():
         q=q or "",
         centro=centro or "",
         tipo=tipo or "",
+        desde=desde or "",
+        hasta=hasta or "",
         pull_state=get_si_pull_state(),
         pull_trigger=pull_trigger,
         # Al recargar hay que quitar ?sync=1 para no quedar mostrando "sincronizando".

@@ -147,7 +147,7 @@
 
     {# Filtros #}
     <form method="GET" action="{{ url_for('main.si_comparativa') }}" class="tbx-search-grid"
-          style="background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:14px 16px;display:grid;grid-template-columns:1fr 1fr 1fr auto;gap:12px;margin-bottom:16px;align-items:end;">
+          style="background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:14px 16px;display:grid;grid-template-columns:1fr 1fr 1fr 1fr 1fr auto;gap:12px;margin-bottom:16px;align-items:end;">
         <div>
             <label style="font-size:13px;color:#0f172a;font-weight:700;display:block;margin-bottom:6px;">Buscar OT</label>
             <input type="search" name="q" value="{{ q }}" placeholder="Ej: 07219174 o 07219174SA8419114"
@@ -173,11 +173,27 @@
                 {% endfor %}
             </select>
         </div>
+        <div>
+            <label style="font-size:13px;color:#0f172a;font-weight:700;display:block;margin-bottom:6px;">Descarga desde</label>
+            <input type="date" name="desde" value="{{ desde }}"
+                   style="width:100%;padding:11px 13px;border-radius:10px;border:1px solid #94a3b8;color:#0f172a;font-weight:500;">
+        </div>
+        <div>
+            <label style="font-size:13px;color:#0f172a;font-weight:700;display:block;margin-bottom:6px;">Descarga hasta</label>
+            <input type="date" name="hasta" value="{{ hasta }}"
+                   style="width:100%;padding:11px 13px;border-radius:10px;border:1px solid #94a3b8;color:#0f172a;font-weight:500;">
+        </div>
         <div style="display:flex;gap:8px;">
             <button type="submit" class="button button-secondary" style="padding:11px 16px;">🔎 Filtrar</button>
             <a class="button button-secondary" style="padding:11px 16px;background:#f8fafc;" href="{{ url_for('main.si_comparativa') }}">Limpiar</a>
         </div>
     </form>
+    {% if desde or hasta %}
+    <div style="font-size:12px;color:#475569;font-weight:600;margin:-6px 0 14px;">
+        Mostrando OT con descargas TBX {% if desde %}desde <b>{{ desde }}</b>{% endif %}{% if hasta %} hasta <b>{{ hasta }}</b>{% endif %}.
+        Las diferencias se calculan contra el acumulado completo.
+    </div>
+    {% endif %}
 
     {# Listado de OT con diferencias #}
     {% for g in rows %}
@@ -252,9 +268,9 @@
     {% else %}
     <div class="tbx-card" style="padding:40px 20px;text-align:center;">
         <div style="font-size:48px;margin-bottom:10px;">✅</div>
-        <div style="font-size:18px;font-weight:700;margin-bottom:6px;">Sin diferencias{% if q or centro or tipo %} con los filtros aplicados{% endif %}</div>
+        <div style="font-size:18px;font-weight:700;margin-bottom:6px;">Sin diferencias{% if q or centro or tipo or desde or hasta %} con los filtros aplicados{% endif %}</div>
         <div style="font-size:13px;color:#475569;margin-top:4px;font-weight:600;">
-            No hay OT con diferencias de material en el estado acumulado{% if q or centro or tipo %}. Probá limpiar los filtros.{% else %}.{% endif %}
+            No hay OT con diferencias de material en el estado acumulado{% if q or centro or tipo or desde or hasta %}. Probá limpiar los filtros.{% else %}.{% endif %}
         </div>
     </div>
     {% endfor %}
@@ -263,11 +279,11 @@
     {% if total_pages and total_pages > 1 %}
     <div style="display:flex;gap:10px;justify-content:center;margin:20px 0;align-items:center;flex-wrap:wrap;">
         {% if page > 1 %}
-        <a class="button button-secondary" href="{{ url_for('main.si_comparativa', q=q, centro=centro, tipo=tipo, page=page-1) }}">← Pág. {{ page - 1 }}</a>
+        <a class="button button-secondary" href="{{ url_for('main.si_comparativa', q=q, centro=centro, tipo=tipo, desde=desde, hasta=hasta, page=page-1) }}">← Pág. {{ page - 1 }}</a>
         {% endif %}
         <span style="font-size:14px;color:#1e293b;font-weight:600;">Página <b>{{ page }}</b> de {{ total_pages }} · {{ total }} OT</span>
         {% if page < total_pages %}
-        <a class="button button-secondary" href="{{ url_for('main.si_comparativa', q=q, centro=centro, tipo=tipo, page=page+1) }}">Pág. {{ page + 1 }} →</a>
+        <a class="button button-secondary" href="{{ url_for('main.si_comparativa', q=q, centro=centro, tipo=tipo, desde=desde, hasta=hasta, page=page+1) }}">Pág. {{ page + 1 }} →</a>
         {% endif %}
     </div>
     {% endif %}
