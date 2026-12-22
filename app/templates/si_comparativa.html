@@ -43,6 +43,7 @@
             <span style="font-size:12px;font-weight:700;color:#f87171;">· último intento con error</span>
             {% endif %}
         </div>
+        {% if is_admin %}
         {% if syncing %}
         <button type="button" disabled title="Sincronización en curso" style="background:#1e293b;color:#64748b;border:1px solid #334155;border-radius:10px;padding:10px 16px;font-weight:700;font-size:14px;cursor:not-allowed;opacity:.65;">
             Sincronizando…
@@ -56,12 +57,14 @@
             </button>
         </form>
         {% endif %}
+        {% endif %}
     </div>
     {% if syncing %}
     <script>setTimeout(function () { window.location.href = {{ reload_url|tojson }}; }, 15000);</script>
     {% endif %}
 
-    {# Carga del archivo de TBX #}
+    {# Carga del archivo de TBX (solo admin) #}
+    {% if can_manage_tbx_comparison %}
     <div class="tbx-card" style="padding:16px;margin-bottom:18px;">
         <div style="font-size:13px;font-weight:800;color:#0f172a;margin-bottom:4px;">Subir descarga de TBX</div>
         <div style="font-size:12px;color:#475569;font-weight:600;margin-bottom:12px;">
@@ -99,6 +102,7 @@
         </form>
         {% endif %}
     </div>
+    {% endif %}
 
     {% if has_comparison %}
     {# Datos de la última carga #}

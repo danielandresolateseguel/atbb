@@ -786,6 +786,11 @@ def can_create_qc():
     return bool(user and (user.get("role") in {"admin", "auditor"}))
 
 
+def can_view_si_ot():
+    user = current_user()
+    return bool(user and (user.get("role") in {"admin", "gerente", "supervisor"}))
+
+
 def can_respond_findings():
     user = current_user()
     return bool(user and (user.get("role") in {"admin", "supervisor"}))
@@ -2067,6 +2072,9 @@ def inject_auth_context():
         "can_view_findings": _safe(can_view_findings),
         "can_view_service": _safe(can_view_service),
         "can_view_qc": _safe(can_view_qc),
+        "can_view_si_ot": _safe(can_view_si_ot),
+        "can_view_tbx_comparison": _safe(_can_view_tbx_comparison),
+        "can_manage_tbx_comparison": _safe(_can_manage_tbx_comparison),
         "can_create_qc": _safe(can_create_qc),
         "can_respond_findings": _safe(can_respond_findings),
         "can_update_treatment_findings": _safe(can_update_treatment_findings),
@@ -12388,7 +12396,7 @@ def api_si_ot_stats():
 @main.route("/si/ot", methods=["GET"])
 def si_ot_list():
     """Página que lista las OT sincronizadas desde el Sistema Integral."""
-    if not is_admin():
+    if not can_view_si_ot():
         abort(403)
     # Disparo on-demand: si pasó el intervalo mínimo y no hay corrida en curso,
     # se lanza el pull en segundo plano sin bloquear la carga de la página.
@@ -12469,7 +12477,7 @@ def si_ot_sync_now():
 @main.route("/si/ot/no-realizadas", methods=["GET"])
 def si_ot_no_realizadas_list():
     """Página con las OT creadas en el SI que nunca se cargaron como realizadas."""
-    if not is_admin():
+    if not can_view_si_ot():
         abort(403)
     pull_trigger = maybe_si_pull_async()
     if (request.args.get("sync") or "").strip() == "1":
@@ -12524,7 +12532,7 @@ def si_ot_no_realizadas_list():
 @main.route("/si/ot/no-realizadas/<string:n_ot>", methods=["GET"])
 def si_ot_no_realizadas_detail(n_ot):
     """Detalle de una OT no realizada del Sistema Integral."""
-    if not is_admin():
+    if not can_view_si_ot():
         abort(403)
     ot = fetch_si_ot_no_realizada_detail((n_ot or "").strip())
     if not ot:
@@ -12536,7 +12544,7 @@ def si_ot_no_realizadas_detail(n_ot):
 @main.route("/si/ot/<int:ot_id>", methods=["GET"])
 def si_ot_detail(ot_id):
     """Detalle de una OT del Sistema Integral con actividades y materiales."""
-    if not is_admin():
+    if not can_view_si_ot():
         abort(403)
     ot = fetch_si_ot_detail(ot_id)
     if not ot:
@@ -12574,8 +12582,13 @@ def si_ot_detail(ot_id):
 # =========================================================================
 
 def _can_view_tbx_comparison():
-    # Por ahora solo admin (igual que el módulo Sistema Integral).
-    # Cuando se decida habilitarlo a gerencia/supervisores, ampliar acá.
+    # Lectura para admin, gerente y supervisor (el supervisor queda acotado por scope).
+    user = current_user()
+    return bool(user and (user.get("role") in {"admin", "gerente", "supervisor"}))
+
+
+def _can_manage_tbx_comparison():
+    # Acciones que modifican datos (subir TBX, reiniciar): solo admin.
     return is_admin()
 
 
@@ -12661,7 +12674,7 @@ def si_comparativa():
 @main.route("/si/comparativa/cargar", methods=["POST"])
 def si_comparativa_cargar():
     """Sube el xlsx de TBX, acumula el detalle por OT y recalcula la comparativa."""
-    if not _can_view_tbx_comparison():
+    if not _can_manage_tbx_comparison():
         abort(403)
     if not validate_csrf_token(request.form.get("csrf_token")):
         flash("Token inválido. Refrescá la página y volvé a intentar.", "error")
@@ -12703,7 +12716,7 @@ def si_comparativa_cargar():
 @main.route("/si/comparativa/reiniciar", methods=["POST"])
 def si_comparativa_reiniciar():
     """Vacía el estado acumulado de la comparativa TBX (solo admin)."""
-    if not is_admin():
+    if not _can_manage_tbx_comparison():
         abort(403)
     if not validate_csrf_token(request.form.get("csrf_token")):
         flash("Token inválido. Refrescá la página y volvé a intentar.", "error")

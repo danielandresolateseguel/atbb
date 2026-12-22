@@ -445,7 +445,7 @@
                                     </span>
                                 </a>
                             {% endif %}
-                            {% if is_admin %}
+                            {% if can_view_si_ot %}
                                 <a class="nav-link-card" href="{{ url_for('main.si_ot_list') }}">
                                     <span class="nav-link-icon" aria-hidden="true">{{ nav_icon("system") }}</span>
                                     <span class="nav-link-text">
@@ -454,7 +454,7 @@
                                     </span>
                                 </a>
                             {% endif %}
-                            {% if is_admin %}
+                            {% if can_view_tbx_comparison %}
                                 <a class="nav-link-card" href="{{ url_for('main.si_comparativa') }}">
                                     <span class="nav-link-icon" aria-hidden="true">{{ nav_icon("compare") }}</span>
                                     <span class="nav-link-text">
