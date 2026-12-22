@@ -279,6 +279,8 @@ from app.models import (
     fetch_tbx_comparison_centros,
     fetch_tbx_comparison_ots,
     fetch_tbx_comparison_latest_summary,
+    fetch_tbx_technician_ranking,
+    fetch_tbx_reincidencia,
     reset_tbx_comparison,
     TBX_TIPO_DIFERENCIA_LABELS,
 )
@@ -12620,6 +12622,12 @@ def si_comparativa():
         page=page, per_page=50, date_from=desde, date_to=hasta,
     )
     centros = fetch_tbx_comparison_centros(supervisors=supervisors, date_from=desde, date_to=hasta)
+    tec_ranking = fetch_tbx_technician_ranking(
+        supervisors=supervisors, centro=centro, date_from=desde, date_to=hasta,
+    )
+    reincidencia = fetch_tbx_reincidencia(
+        supervisors=supervisors, centro=centro, date_from=desde, date_to=hasta,
+    )
 
     return render_template(
         "si_comparativa.html",
@@ -12632,6 +12640,8 @@ def si_comparativa():
         per_page=data["per_page"],
         total_pages=data["total_pages"],
         centros=centros,
+        tec_ranking=tec_ranking,
+        reincidencia=reincidencia,
         tipo_labels=TBX_TIPO_DIFERENCIA_LABELS,
         q=q or "",
         centro=centro or "",

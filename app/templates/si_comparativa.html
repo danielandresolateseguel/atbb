@@ -13,6 +13,7 @@
         .tbx-stats-grid { grid-template-columns: repeat(2, 1fr) !important; }
         .tbx-ot-head { grid-template-columns: 1fr 1fr !important; }
         .tbx-search-grid { grid-template-columns: 1fr !important; }
+        .tbx-tec-grid, .tbx-reinc-grid { grid-template-columns: 1fr !important; }
     }
 </style>
 <div class="tbx-shell">
@@ -119,6 +120,10 @@
     {# KPIs (estado actual acumulado) #}
     {% set por_tipo = summary.por_tipo or {} %}
     <div class="tbx-stats-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:18px;">
+        <div style="background:linear-gradient(135deg,#e2e8f0,#f8fafc);border:1px solid #cbd5e1;border-radius:14px;padding:14px 16px;">
+            <div style="font-size:12px;color:#334155;font-weight:600;text-transform:uppercase;letter-spacing:.06em;">OT comparadas</div>
+            <div style="font-size:26px;font-weight:800;color:#1e293b;margin-top:6px;">{{ summary.ot_total or 0 }}</div>
+        </div>
         <div style="background:linear-gradient(135deg,#ffe4e6,#fff1f2);border:1px solid #fecdd3;border-radius:14px;padding:14px 16px;">
             <div style="font-size:12px;color:#9f1239;font-weight:600;text-transform:uppercase;letter-spacing:.06em;">OT con diferencias</div>
             <div style="font-size:26px;font-weight:800;color:#881337;margin-top:6px;">{{ summary.mismatch_ots or 0 }}</div>
@@ -192,6 +197,141 @@
     <div style="font-size:12px;color:#475569;font-weight:600;margin:-6px 0 14px;">
         Mostrando OT con descargas TBX {% if desde %}desde <b>{{ desde }}</b>{% endif %}{% if hasta %} hasta <b>{{ hasta }}</b>{% endif %}.
         Las diferencias se calculan contra el acumulado completo.
+    </div>
+    {% endif %}
+
+    {# Desempeño por técnico #}
+    {% if tec_ranking %}
+    <div class="tbx-card" style="padding:16px;margin-bottom:18px;">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:4px;">
+            <div style="font-size:15px;font-weight:800;color:#0f172a;">Desempeño por técnico</div>
+            <div style="font-size:12px;color:#475569;font-weight:600;">{{ summary.ot_total or 0 }} OT comparadas · ordenado por score</div>
+        </div>
+        <div style="font-size:12px;color:#475569;font-weight:600;margin-bottom:14px;">
+            <b>Tasa</b> = OT con diferencia sobre OT comparadas del técnico (normalizado por carga, no castiga al que más trabaja).
+            <b>Score</b> = Σ(peso × diferencia) / OT comparadas · falta y código distinto pesan 3; sobra y cantidad, 2.
+        </div>
+        <div class="tbx-tec-grid" style="display:grid;grid-template-columns:1.4fr 1fr;gap:18px;align-items:start;">
+            <div style="overflow-x:auto;">
+                <table class="tbx-detail-table">
+                    <thead>
+                        <tr>
+                            <th>Técnico</th>
+                            <th>Supervisor</th>
+                            <th style="text-align:right;">OT</th>
+                            <th style="text-align:right;">c/ dif</th>
+                            <th style="text-align:right;">Tasa</th>
+                            <th style="text-align:right;">Falta</th>
+                            <th style="text-align:right;">Sobra</th>
+                            <th style="text-align:right;">Cant.</th>
+                            <th style="text-align:right;">Cód.</th>
+                            <th style="text-align:right;">Score</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for t in tec_ranking %}
+                        <tr>
+                            <td style="font-weight:700;color:#0f172a;">
+                                {{ t.tecnico_nombre or '—' }}{% if t.tecnico %} <span style="color:#64748b;font-weight:500;">(#{{ t.tecnico }})</span>{% endif %}
+                            </td>
+                            <td style="color:#475569;">{{ t.supervisor or '—' }}</td>
+                            <td style="text-align:right;font-weight:700;">{{ t.ot_total }}</td>
+                            <td style="text-align:right;font-weight:700;color:#b91c1c;">{{ t.ot_dif }}</td>
+                            <td style="text-align:right;font-weight:700;">{{ t.tasa }}%</td>
+                            <td style="text-align:right;">{{ t.por_tipo.get('falta_en_si', 0) }}</td>
+                            <td style="text-align:right;">{{ t.por_tipo.get('sobra_en_si', 0) }}</td>
+                            <td style="text-align:right;">{{ t.por_tipo.get('cantidad_distinta', 0) }}</td>
+                            <td style="text-align:right;">{{ t.por_tipo.get('codigo_distinto', 0) }}</td>
+                            <td style="text-align:right;">
+                                <span class="tbx-chip" style="background:{% if t.score >= 2 %}#fee2e2;color:#991b1b{% elif t.score >= 1 %}#fef3c7;color:#92400e{% else %}#dcfce7;color:#166534{% endif %};">{{ t.score }}</span>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            <div>
+                <div style="font-size:12px;font-weight:700;color:#475569;margin-bottom:6px;">Score por técnico (top 12)</div>
+                <div style="position:relative;height:280px;">
+                    <canvas id="chart_tec_score"></canvas>
+                </div>
+            </div>
+        </div>
+
+        {% set reinc_tec = reincidencia.tecnicos or [] %}
+        {% set reinc_mat = reincidencia.materiales or [] %}
+        {% if reinc_tec or reinc_mat %}
+        <div style="margin-top:18px;padding-top:14px;border-top:1px solid #f1f5f9;">
+            <div style="font-size:14px;font-weight:800;color:#0f172a;margin-bottom:4px;">Reincidencia entre cargas</div>
+            <div style="font-size:12px;color:#475569;font-weight:600;margin-bottom:12px;">
+                Técnicos y materiales que se repiten en distintas cargas (requiere 2 o más cargas registradas).
+            </div>
+            <div class="tbx-reinc-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start;">
+                <div>
+                    <div style="font-size:12px;font-weight:700;color:#475569;margin-bottom:6px;">Técnicos repetidos ({{ reinc_tec|length }})</div>
+                    {% if reinc_tec %}
+                    <table class="tbx-detail-table">
+                        <thead>
+                            <tr>
+                                <th>Técnico</th>
+                                <th style="text-align:right;">Cargas</th>
+                                <th style="text-align:right;">OT</th>
+                                <th style="text-align:right;">Graves</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for t in reinc_tec %}
+                            <tr>
+                                <td style="font-weight:600;color:#0f172a;">{{ t.tecnico_nombre or ('#' ~ t.tecnico if t.tecnico else '—') }}</td>
+                                <td style="text-align:right;font-weight:700;">{{ t.runs }}</td>
+                                <td style="text-align:right;">{{ t.ots }}</td>
+                                <td style="text-align:right;font-weight:700;color:#b91c1c;">{{ t.graves }}</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                    {% else %}
+                    <div style="font-size:12px;color:#94a3b8;font-weight:600;">Sin técnicos repetidos.</div>
+                    {% endif %}
+                </div>
+                <div>
+                    <div style="font-size:12px;font-weight:700;color:#475569;margin-bottom:6px;">Materiales recurrentes ({{ reinc_mat|length }})</div>
+                    {% if reinc_mat %}
+                    <table class="tbx-detail-table">
+                        <thead>
+                            <tr>
+                                <th>Material</th>
+                                <th style="text-align:right;">OT</th>
+                                <th style="text-align:right;">Cargas</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for m in reinc_mat %}
+                            <tr>
+                                <td style="color:#0f172a;">
+                                    <span style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:600;">{{ m.material_codigo }}</span>
+                                    {% if m.descripcion %}<div style="font-size:11px;color:#64748b;">{{ m.descripcion }}</div>{% endif %}
+                                </td>
+                                <td style="text-align:right;font-weight:700;">{{ m.ots }}</td>
+                                <td style="text-align:right;">{{ m.runs }}</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                    {% else %}
+                    <div style="font-size:12px;color:#94a3b8;font-weight:600;">Sin materiales recurrentes.</div>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+        {% endif %}
+    </div>
+    {% elif has_comparison %}
+    <div class="tbx-card" style="padding:16px;margin-bottom:18px;">
+        <div style="font-size:14px;font-weight:800;color:#0f172a;">Desempeño por técnico</div>
+        <div style="font-size:12px;color:#475569;font-weight:600;margin-top:4px;">
+            Se va a completar a partir de la próxima carga: desde ahora se registra el total de OT por técnico (incluidas las sin diferencia) para calcular la tasa de falla.
+        </div>
     </div>
     {% endif %}
 
@@ -297,4 +437,61 @@
     </div>
     {% endif %}
 </div>
+{% if tec_ranking %}
+<script id="tbx-tec-data" type="application/json">{{ tec_ranking|tojson }}</script>
+<script>
+    (function () {
+        function loadScript(src, onDone) {
+            var script = document.createElement("script");
+            script.src = src;
+            script.onload = function () { onDone(true); };
+            script.onerror = function () { onDone(false); };
+            document.head.appendChild(script);
+        }
+
+        function render() {
+            var node = document.getElementById("tbx-tec-data");
+            var canvas = document.getElementById("chart_tec_score");
+            if (!node || !canvas || typeof window.Chart === "undefined") { return; }
+            var rows = JSON.parse(node.textContent || "[]").slice(0, 12);
+            var labels = rows.map(function (r) {
+                return r.tecnico_nombre || (r.tecnico ? ("#" + r.tecnico) : "—");
+            });
+            new Chart(canvas, {
+                type: "bar",
+                data: {
+                    labels: labels,
+                    datasets: [{
+                        label: "Score",
+                        data: rows.map(function (r) { return r.score; }),
+                        backgroundColor: "#2563eb"
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    indexAxis: "y",
+                    plugins: { legend: { display: false } },
+                    scales: { x: { beginAtZero: true } }
+                }
+            });
+        }
+
+        function ensureChart(done) {
+            if (typeof window.Chart !== "undefined") { done(); return; }
+            loadScript("{{ url_for('static', filename='vendor/chart.umd.min.js') }}", function (ok) {
+                if (ok && typeof window.Chart !== "undefined") { done(); return; }
+                loadScript("https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js", function () { done(); });
+            });
+        }
+
+        function boot() { ensureChart(render); }
+        if (document.readyState === "loading") {
+            document.addEventListener("DOMContentLoaded", boot);
+        } else {
+            boot();
+        }
+    }());
+</script>
+{% endif %}
 {% endblock %}

@@ -808,6 +808,7 @@ def _purge_tbx_devolucion_materials(connection):
     for stmt in (
         "DELETE FROM tbx_ot_materials WHERE UPPER(descripcion) LIKE '%DEVOLUCION%'",
         "DELETE FROM tbx_comparison_items WHERE UPPER(material_desc) LIKE '%DEVOLUCION%'",
+        "DELETE FROM tbx_comparison_history WHERE UPPER(material_desc) LIKE '%DEVOLUCION%'",
     ):
         try:
             connection.execute(stmt)
@@ -1526,6 +1527,53 @@ def init_db():
         CREATE UNIQUE INDEX IF NOT EXISTS idx_tbx_otm_unique ON tbx_ot_materials (tbx_ot, source_comp_date, material_codigo);
         CREATE INDEX IF NOT EXISTS idx_tbx_otm_ot ON tbx_ot_materials (tbx_ot);
         CREATE INDEX IF NOT EXISTS idx_tbx_otm_date ON tbx_ot_materials (source_comp_date);
+
+        -- Estado ACTUAL por OT comparada. Incluye las OT SIN diferencias, que es
+        -- el denominador necesario para calcular la tasa de falla por tecnico
+        -- normalizada por carga (no castigar al que mas trabaja).
+        CREATE TABLE IF NOT EXISTS tbx_ot_status (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tbx_ot TEXT NOT NULL,
+            si_ot TEXT,
+            si_ot_id INTEGER,
+            centro INTEGER,
+            centro_desc TEXT,
+            tecnico INTEGER,
+            tecnico_nombre TEXT,
+            supervisor TEXT,
+            tiene_dif INTEGER DEFAULT 0,
+            dif_count INTEGER DEFAULT 0,
+            last_comp_date TEXT,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_tbx_ots_ot ON tbx_ot_status (tbx_ot);
+        CREATE INDEX IF NOT EXISTS idx_tbx_ots_tecnico ON tbx_ot_status (tecnico);
+        CREATE INDEX IF NOT EXISTS idx_tbx_ots_supervisor ON tbx_ot_status (supervisor);
+
+        -- Historial append-only: snapshot de las diferencias en cada corrida.
+        -- Habilita la reincidencia entre cargas (tecnico/material recurrente).
+        CREATE TABLE IF NOT EXISTS tbx_comparison_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            run_id INTEGER NOT NULL,
+            comp_date TEXT NOT NULL,
+            tbx_ot TEXT,
+            si_ot TEXT,
+            centro INTEGER,
+            tecnico INTEGER,
+            tecnico_nombre TEXT,
+            supervisor TEXT,
+            tipo_diferencia TEXT,
+            material_codigo TEXT,
+            material_desc TEXT,
+            cant_tbx REAL,
+            cant_si REAL,
+            detalle TEXT,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS idx_tbx_hist_run ON tbx_comparison_history (run_id);
+        CREATE INDEX IF NOT EXISTS idx_tbx_hist_date ON tbx_comparison_history (comp_date);
+        CREATE INDEX IF NOT EXISTS idx_tbx_hist_tecnico ON tbx_comparison_history (tecnico);
+        CREATE INDEX IF NOT EXISTS idx_tbx_hist_material ON tbx_comparison_history (material_codigo);
         """
     )
     try:
@@ -2439,6 +2487,68 @@ def init_db_postgres():
     except Exception:
         connection.rollback()
 
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS tbx_ot_status (
+            id SERIAL PRIMARY KEY,
+            tbx_ot TEXT NOT NULL,
+            si_ot TEXT,
+            si_ot_id INTEGER,
+            centro INTEGER,
+            centro_desc TEXT,
+            tecnico INTEGER,
+            tecnico_nombre TEXT,
+            supervisor TEXT,
+            tiene_dif INTEGER DEFAULT 0,
+            dif_count INTEGER DEFAULT 0,
+            last_comp_date TEXT,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+        """
+    )
+    for _tbx_ots_sql in (
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_tbx_ots_ot ON tbx_ot_status (tbx_ot)",
+        "CREATE INDEX IF NOT EXISTS idx_tbx_ots_tecnico ON tbx_ot_status (tecnico)",
+        "CREATE INDEX IF NOT EXISTS idx_tbx_ots_supervisor ON tbx_ot_status (supervisor)",
+    ):
+        try:
+            cursor.execute(_tbx_ots_sql)
+        except Exception:
+            connection.rollback()
+
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS tbx_comparison_history (
+            id SERIAL PRIMARY KEY,
+            run_id INTEGER NOT NULL,
+            comp_date TEXT NOT NULL,
+            tbx_ot TEXT,
+            si_ot TEXT,
+            centro INTEGER,
+            tecnico INTEGER,
+            tecnico_nombre TEXT,
+            supervisor TEXT,
+            tipo_diferencia TEXT,
+            material_codigo TEXT,
+            material_desc TEXT,
+            cant_tbx DOUBLE PRECISION,
+            cant_si DOUBLE PRECISION,
+            detalle TEXT,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+        """
+    )
+    for _tbx_hist_sql in (
+        "CREATE INDEX IF NOT EXISTS idx_tbx_hist_run ON tbx_comparison_history (run_id)",
+        "CREATE INDEX IF NOT EXISTS idx_tbx_hist_date ON tbx_comparison_history (comp_date)",
+        "CREATE INDEX IF NOT EXISTS idx_tbx_hist_tecnico ON tbx_comparison_history (tecnico)",
+        "CREATE INDEX IF NOT EXISTS idx_tbx_hist_material ON tbx_comparison_history (material_codigo)",
+    ):
+        try:
+            cursor.execute(_tbx_hist_sql)
+        except Exception:
+            connection.rollback()
+
     ensure_technicians_columns_postgres(cursor)
     cursor.execute(
         """
@@ -3345,6 +3455,15 @@ TBX_TIPO_DIFERENCIA_LABELS = {
     "ot_no_sincronizada": "OT no sincronizada en SI",
 }
 
+# Pesos del score de calidad por tecnico. Falta y codigo mal cargado son los
+# errores mas graves (impactan el stock), por eso pesan mas.
+TBX_SCORE_WEIGHTS = {
+    "falta_en_si": 3,
+    "sobra_en_si": 2,
+    "cantidad_distinta": 2,
+    "codigo_distinto": 3,
+}
+
 
 def _tbx_row_dict(row):
     if row is None:
@@ -3464,11 +3583,13 @@ def _tbx_gene_from_rows(tbx_rows):
 
 def _tbx_build_items(db, placeholder, tbx_gene_by_ot):
     """Cruza el detalle de TBX por OT (code -> {qty, desc}) contra el SI y arma
-    la lista de items de diferencia. Devuelve (items, mismatch_ots)."""
+    la lista de items de diferencia. Devuelve (items, mismatch_ots, status_rows),
+    donde status_rows es el estado por OT (incluidas las OT SIN diferencias) para
+    poder calcular la tasa de falla por tecnico."""
     gene_by_ot = {ot: g for ot, g in tbx_gene_by_ot.items() if g}
     ots = list(gene_by_ot.keys())
     if not ots:
-        return [], 0
+        return [], 0, []
 
     # Resolver las OT del SI por prefijo (NRO OT de TBX = prefijo antes de "SA")
     like_clauses = " OR ".join([f"o.n_ot LIKE {placeholder}"] * len(ots))
@@ -3515,6 +3636,7 @@ def _tbx_build_items(db, placeholder, tbx_gene_by_ot):
             eq_by_id.setdefault(d["id_ot"], []).append(d)
 
     items = []
+    status_rows = []
     mismatch_ots = 0
     for ot, tbx_gene in gene_by_ot.items():
         si = si_map.get(ot)
@@ -3570,11 +3692,25 @@ def _tbx_build_items(db, placeholder, tbx_gene_by_ot):
             row["tipo_material"] = "GENE"
             ot_diffs.append(row)
 
+        # Estado por OT (incluye las limpias): denominador de la tasa de falla.
+        status_rows.append({
+            "tbx_ot": ot,
+            "si_ot": si.get("n_ot"),
+            "si_ot_id": si_id,
+            "centro": si.get("centro"),
+            "centro_desc": si.get("centro_desc"),
+            "tecnico": si.get("tecA"),
+            "tecnico_nombre": tec_nombre,
+            "supervisor": (si.get("supervisor") or "").strip() or None,
+            "tiene_dif": 1 if ot_diffs else 0,
+            "dif_count": len(ot_diffs),
+        })
+
         if ot_diffs:
             mismatch_ots += 1
             items.extend(ot_diffs)
 
-    return items, mismatch_ots
+    return items, mismatch_ots, status_rows
 
 
 def run_tbx_comparison(rows, comp_date, uploaded_by_user=None, uploaded_by_name=None, source_filename=None):
@@ -3623,12 +3759,24 @@ def run_tbx_comparison(rows, comp_date, uploaded_by_user=None, uploaded_by_name=
                 "desc": d.get("descripcion"),
                 "serial": None,
             }
-    items, mismatch_ots = _tbx_build_items(db, placeholder, touched_gene)
+    items, mismatch_ots, status_rows = _tbx_build_items(db, placeholder, touched_gene)
 
-    # 4) Persistir: reemplazar los items de las OT tocadas y registrar la corrida
+    # 4) Persistir: reemplazar items/estado de las OT tocadas y registrar la corrida
     if file_ots:
         marks = ", ".join([placeholder] * len(file_ots))
         db.execute(f"DELETE FROM tbx_comparison_items WHERE tbx_ot IN ({marks})", file_ots)
+        db.execute(f"DELETE FROM tbx_ot_status WHERE tbx_ot IN ({marks})", file_ots)
+    for st in status_rows:
+        db.execute(
+            "INSERT INTO tbx_ot_status (tbx_ot, si_ot, si_ot_id, centro, centro_desc, tecnico, tecnico_nombre, supervisor, "
+            "tiene_dif, dif_count, last_comp_date) "
+            f"VALUES ({', '.join([placeholder] * 11)})",
+            (
+                st.get("tbx_ot"), st.get("si_ot"), st.get("si_ot_id"), st.get("centro"), st.get("centro_desc"),
+                st.get("tecnico"), st.get("tecnico_nombre"), st.get("supervisor"), st.get("tiene_dif"),
+                st.get("dif_count"), comp_date,
+            ),
+        )
 
     run_values = (comp_date, source_filename, uploaded_by_user, uploaded_by_name)
     if is_postgres():
@@ -3657,6 +3805,17 @@ def run_tbx_comparison(rows, comp_date, uploaded_by_user=None, uploaded_by_name=
                 it.get("material_codigo"), it.get("material_desc"), it.get("serial"), it.get("cant_tbx"), it.get("cant_si"), it.get("detalle"),
             ),
         )
+
+    # 4.b) Snapshot del estado COMPLETO de la comparativa en esta corrida (historial
+    # append-only). Permite analizar reincidencia entre cargas y tendencias.
+    db.execute(
+        "INSERT INTO tbx_comparison_history (run_id, comp_date, tbx_ot, si_ot, centro, tecnico, tecnico_nombre, "
+        "supervisor, tipo_diferencia, material_codigo, material_desc, cant_tbx, cant_si, detalle) "
+        f"SELECT {placeholder}, {placeholder}, tbx_ot, si_ot, centro, tecnico, tecnico_nombre, "
+        "supervisor, tipo_diferencia, material_codigo, material_desc, cant_tbx, cant_si, detalle "
+        "FROM tbx_comparison_items",
+        (run_id, comp_date),
+    )
 
     # 5) Totales globales (estado actual) para la corrida y el tablero
     total_ots = int(((_tbx_row_dict(db.execute(
@@ -3687,6 +3846,8 @@ def reset_tbx_comparison():
     db.execute("DELETE FROM tbx_comparison_items")
     db.execute("DELETE FROM tbx_ot_materials")
     db.execute("DELETE FROM tbx_comparison_runs")
+    db.execute("DELETE FROM tbx_ot_status")
+    db.execute("DELETE FROM tbx_comparison_history")
     db.commit()
 
 
@@ -3744,6 +3905,15 @@ def fetch_tbx_comparison_summary(supervisors=None, date_from=None, date_to=None)
         params,
     ).fetchone()
     summary["mismatch_ots"] = int((_tbx_row_dict(row) or {}).get("c") or 0)
+    # Denominador global (todas las OT comparadas, incluidas las limpias)
+    try:
+        row = db.execute(
+            f"SELECT COUNT(*) AS c FROM tbx_ot_status{where_sql}",
+            params,
+        ).fetchone()
+        summary["ot_total"] = int((_tbx_row_dict(row) or {}).get("c") or 0)
+    except Exception:
+        summary["ot_total"] = 0
     return summary
 
 
@@ -3868,6 +4038,143 @@ def fetch_tbx_comparison_latest_summary():
         return _tbx_row_dict(row)
     except Exception:
         return None
+
+
+def _tbx_metric_filters(supervisors, centro, date_from, date_to, placeholder):
+    """Filtros comunes para las vistas de metrica (tbx_ot_status / tbx_comparison_items)."""
+    where = []
+    params = []
+    _tbx_scope_filter(where, params, supervisors, placeholder)
+    if centro not in (None, ""):
+        where.append("CAST(centro AS TEXT) = " + placeholder)
+        params.append(str(centro))
+    _tbx_date_filter_clause(where, params, date_from, date_to, placeholder)
+    where_sql = (" WHERE " + " AND ".join(where)) if where else ""
+    return where_sql, params
+
+
+def fetch_tbx_technician_ranking(supervisors=None, centro=None, date_from=None, date_to=None):
+    """Ranking de tecnicos: tasa de OT con diferencia (normalizada por carga) y
+    score ponderado por tipo de diferencia. Denominador = tbx_ot_status (incluye
+    las OT sin diferencias); numerador = diferencias de tbx_comparison_items."""
+    db = get_db()
+    placeholder = "%s" if is_postgres() else "?"
+
+    where_sql, params = _tbx_metric_filters(supervisors, centro, date_from, date_to, placeholder)
+    base = {}
+    for r in db.execute(
+        f"SELECT tecnico, MAX(tecnico_nombre) AS nombre, MAX(supervisor) AS supervisor, "
+        f"COUNT(*) AS ot_total, SUM(tiene_dif) AS ot_dif "
+        f"FROM tbx_ot_status{where_sql} GROUP BY tecnico",
+        params,
+    ).fetchall():
+        d = _tbx_row_dict(r)
+        key = d.get("tecnico")
+        base[key] = {
+            "tecnico": key,
+            "tecnico_nombre": d.get("nombre"),
+            "supervisor": d.get("supervisor"),
+            "ot_total": int(d.get("ot_total") or 0),
+            "ot_dif": int(d.get("ot_dif") or 0),
+            "por_tipo": {},
+        }
+
+    where_sql2, params2 = _tbx_metric_filters(supervisors, centro, date_from, date_to, placeholder)
+    for r in db.execute(
+        f"SELECT tecnico, tipo_diferencia, COUNT(*) AS c FROM tbx_comparison_items{where_sql2} "
+        f"GROUP BY tecnico, tipo_diferencia",
+        params2,
+    ).fetchall():
+        d = _tbx_row_dict(r)
+        row = base.get(d.get("tecnico"))
+        if row is None:
+            continue
+        row["por_tipo"][d.get("tipo_diferencia")] = int(d.get("c") or 0)
+
+    rows = []
+    for row in base.values():
+        ot_total = row["ot_total"]
+        row["dif_count"] = sum(row["por_tipo"].values())
+        score_raw = sum(TBX_SCORE_WEIGHTS.get(t, 1) * c for t, c in row["por_tipo"].items())
+        row["score"] = round(score_raw / ot_total, 2) if ot_total else 0.0
+        row["tasa"] = round((row["ot_dif"] / ot_total) * 100, 1) if ot_total else 0.0
+        rows.append(row)
+    rows.sort(key=lambda x: (x["score"], x["dif_count"], x["ot_total"]), reverse=True)
+    return rows
+
+
+def _tbx_history_filters(supervisors, centro, date_from, date_to, placeholder):
+    where = []
+    params = []
+    _tbx_scope_filter(where, params, supervisors, placeholder)
+    if centro not in (None, ""):
+        where.append("CAST(centro AS TEXT) = " + placeholder)
+        params.append(str(centro))
+    dfrom = (date_from or "").strip()
+    dto = (date_to or "").strip()
+    if dfrom:
+        where.append("comp_date >= " + placeholder)
+        params.append(dfrom)
+    if dto:
+        where.append("comp_date <= " + placeholder)
+        params.append(dto)
+    where_sql = (" WHERE " + " AND ".join(where)) if where else ""
+    return where_sql, params
+
+
+def fetch_tbx_reincidencia(supervisors=None, centro=None, date_from=None, date_to=None,
+                           min_runs=2, min_ots=2, limit=15):
+    """Reincidencia: tecnicos que repiten diferencias entre cargas y materiales
+    que fallan de forma sistematica (varias OT/corridas). Usa el historial."""
+    db = get_db()
+    placeholder = "%s" if is_postgres() else "?"
+    where_sql, params = _tbx_history_filters(supervisors, centro, date_from, date_to, placeholder)
+
+    tecnicos = []
+    try:
+        for r in db.execute(
+            f"SELECT tecnico, MAX(tecnico_nombre) AS nombre, MAX(supervisor) AS supervisor, "
+            f"COUNT(DISTINCT run_id) AS runs, COUNT(DISTINCT tbx_ot) AS ots, "
+            f"SUM(CASE WHEN tipo_diferencia IN ('falta_en_si','codigo_distinto') THEN 1 ELSE 0 END) AS graves "
+            f"FROM tbx_comparison_history{where_sql} GROUP BY tecnico "
+            f"HAVING COUNT(DISTINCT run_id) >= {int(min_runs)} "
+            f"ORDER BY runs DESC, ots DESC LIMIT {int(limit)}",
+            params,
+        ).fetchall():
+            d = _tbx_row_dict(r)
+            tecnicos.append({
+                "tecnico": d.get("tecnico"),
+                "tecnico_nombre": d.get("nombre"),
+                "supervisor": d.get("supervisor"),
+                "runs": int(d.get("runs") or 0),
+                "ots": int(d.get("ots") or 0),
+                "graves": int(d.get("graves") or 0),
+            })
+    except Exception:
+        tecnicos = []
+
+    materiales = []
+    try:
+        mat_where = where_sql + (" AND " if where_sql else " WHERE ") + "material_codigo IS NOT NULL AND material_codigo <> ''"
+        for r in db.execute(
+            f"SELECT material_codigo, MAX(material_desc) AS descripcion, "
+            f"COUNT(DISTINCT run_id) AS runs, COUNT(DISTINCT tbx_ot) AS ots "
+            f"FROM tbx_comparison_history{mat_where} GROUP BY material_codigo "
+            f"HAVING COUNT(DISTINCT tbx_ot) >= {int(min_ots)} OR COUNT(DISTINCT run_id) >= {int(min_runs)} "
+            f"ORDER BY ots DESC, runs DESC LIMIT {int(limit)}",
+            params,
+        ).fetchall():
+            d = _tbx_row_dict(r)
+            materiales.append({
+                "material_codigo": d.get("material_codigo"),
+                "descripcion": d.get("descripcion"),
+                "runs": int(d.get("runs") or 0),
+                "ots": int(d.get("ots") or 0),
+            })
+    except Exception:
+        materiales = []
+
+    return {"tecnicos": tecnicos, "materiales": materiales}
 
 
 def count_users():
