@@ -3913,6 +3913,10 @@ def fetch_tbx_comparison_summary(supervisors=None, date_from=None, date_to=None)
         ).fetchone()
         summary["ot_total"] = int((_tbx_row_dict(row) or {}).get("c") or 0)
     except Exception:
+        try:
+            db.rollback()
+        except Exception:
+            pass
         summary["ot_total"] = 0
     return summary
 
@@ -4151,6 +4155,10 @@ def fetch_tbx_reincidencia(supervisors=None, centro=None, date_from=None, date_t
                 "graves": int(d.get("graves") or 0),
             })
     except Exception:
+        try:
+            db.rollback()
+        except Exception:
+            pass
         tecnicos = []
 
     materiales = []
@@ -4172,6 +4180,10 @@ def fetch_tbx_reincidencia(supervisors=None, centro=None, date_from=None, date_t
                 "ots": int(d.get("ots") or 0),
             })
     except Exception:
+        try:
+            db.rollback()
+        except Exception:
+            pass
         materiales = []
 
     return {"tecnicos": tecnicos, "materiales": materiales}
