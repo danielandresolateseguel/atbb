@@ -230,6 +230,27 @@
             </svg>
         {% endif %}
     {%- endmacro %}
+    {% macro nav_group(id, title, meta, icon, active=false) -%}
+        <div class="nav-group{% if active %} is-active{% endif %}" data-nav-group>
+            <button
+                class="nav-group-toggle nav-link-card"
+                type="button"
+                aria-expanded="false"
+                aria-haspopup="true"
+                aria-controls="{{ id }}"
+                data-nav-toggle
+            >
+                <span class="nav-link-icon" aria-hidden="true">{{ nav_icon(icon) }}</span>
+                <span class="nav-link-text">
+                    <span class="nav-link-title">{{ title }}</span>
+                    <span class="nav-link-meta">{{ meta }}</span>
+                </span>
+            </button>
+            <div class="nav-group-panel" id="{{ id }}" aria-hidden="true">
+                {{ caller() }}
+            </div>
+        </div>
+    {%- endmacro %}
     {% if page_class != "page-auth" and not (is_public_view and public_view_context and public_view_context == "technician_badge") %}
         <header class="topbar">
             <div class="topbar-row">
@@ -262,14 +283,21 @@
                                 </span>
                             </a>
                         {% else %}
+                            {% set nav_ep = request.endpoint or "" %}
+                            {% set active_calidad = nav_ep.startswith("main.qc") or nav_ep.startswith("main.service") or nav_ep == "main.tnps" %}
+                            {% set active_analisis = nav_ep.startswith("main.reports") or nav_ep == "main.performance" %}
+                            {% set active_tecnicos = nav_ep.startswith("main.technician") %}
+                            {% set active_inventario = nav_ep in ["main.equipment", "main.materials_stock", "main.storage_locations"] %}
+                            {% set active_sistema = nav_ep == "main.imports" or nav_ep.startswith("main.si_ot") or nav_ep == "main.si_comparativa" %}
                             {% if can_create_audit or can_create_qc %}
-                                <section class="nav-quick-actions" aria-label="Accesos directos de nueva tarea">
+                                <section class="nav-quick-actions" aria-label="Accesos directos de nueva tarea" data-nav-group>
                                     <button
                                         class="nav-quick-toggle"
                                         id="nav_quick_toggle"
                                         type="button"
                                         aria-expanded="false"
                                         aria-controls="nav_quick_links"
+                                        data-nav-toggle
                                     >
                                         <span class="nav-link-icon nav-link-icon-accent" aria-hidden="true">{{ nav_icon("task_bundle") }}</span>
                                         <span class="nav-link-text">
@@ -347,121 +375,133 @@
                                     </span>
                                 </a>
                             {% endif %}
-                            {% if not is_supervisor %}
-                                <a class="nav-link-card" href="{{ url_for('main.tnps') }}">
-                                    <span class="nav-link-icon" aria-hidden="true">{{ nav_icon("tnps") }}</span>
+                            {% call nav_group("nav_group_calidad", "Calidad", "QC, Service y tNPS", "qc", active_calidad) %}
+                                <a class="nav-link-card nav-link-card-compact" href="{{ url_for('main.qc_sessions') }}">
+                                    <span class="nav-link-icon" aria-hidden="true">{{ nav_icon("qc") }}</span>
                                     <span class="nav-link-text">
-                                        <span class="nav-link-title">tNPS</span>
-                                        <span class="nav-link-meta">Feedback y satisfacción</span>
+                                        <span class="nav-link-title">QC Instalaciones</span>
+                                        <span class="nav-link-meta">Control de calidad en campo</span>
                                     </span>
                                 </a>
-                            {% endif %}
-                            <a class="nav-link-card" href="{{ url_for('main.qc_sessions') }}">
-                                <span class="nav-link-icon" aria-hidden="true">{{ nav_icon("qc") }}</span>
-                                <span class="nav-link-text">
-                                    <span class="nav-link-title">QC Instalaciones</span>
-                                    <span class="nav-link-meta">Control de calidad en campo</span>
-                                </span>
-                            </a>
-                            {% if can_view_service %}
-                                <a class="nav-link-card" href="{{ url_for('main.service_sessions') }}">
-                                    <span class="nav-link-icon" aria-hidden="true">{{ nav_icon("service") }}</span>
-                                    <span class="nav-link-text">
-                                        <span class="nav-link-title">Auditoría Service</span>
-                                        <span class="nav-link-meta">Intervenciones y service</span>
-                                    </span>
-                                </a>
-                            {% endif %}
-                            {% if can_view_reports %}
-                                <a class="nav-link-card" href="{{ url_for('main.qc_reports') }}">
-                                    <span class="nav-link-icon" aria-hidden="true">{{ nav_icon("qc_reports") }}</span>
-                                    <span class="nav-link-text">
-                                        <span class="nav-link-title">Reportes QC</span>
-                                        <span class="nav-link-meta">Indicadores y desvíos</span>
-                                    </span>
-                                </a>
-                            {% endif %}
+                                {% if can_view_service %}
+                                    <a class="nav-link-card nav-link-card-compact" href="{{ url_for('main.service_sessions') }}">
+                                        <span class="nav-link-icon" aria-hidden="true">{{ nav_icon("service") }}</span>
+                                        <span class="nav-link-text">
+                                            <span class="nav-link-title">Auditoría Service</span>
+                                            <span class="nav-link-meta">Intervenciones y service</span>
+                                        </span>
+                                    </a>
+                                {% endif %}
+                                {% if can_view_reports %}
+                                    <a class="nav-link-card nav-link-card-compact" href="{{ url_for('main.qc_reports') }}">
+                                        <span class="nav-link-icon" aria-hidden="true">{{ nav_icon("qc_reports") }}</span>
+                                        <span class="nav-link-text">
+                                            <span class="nav-link-title">Reportes QC</span>
+                                            <span class="nav-link-meta">Indicadores y desvíos</span>
+                                        </span>
+                                    </a>
+                                {% endif %}
+                                {% if not is_supervisor %}
+                                    <a class="nav-link-card nav-link-card-compact" href="{{ url_for('main.tnps') }}">
+                                        <span class="nav-link-icon" aria-hidden="true">{{ nav_icon("tnps") }}</span>
+                                        <span class="nav-link-text">
+                                            <span class="nav-link-title">tNPS</span>
+                                            <span class="nav-link-meta">Feedback y satisfacción</span>
+                                        </span>
+                                    </a>
+                                {% endif %}
+                            {% endcall %}
                             {% if can_view_technician_profiles %}
-                                <a class="nav-link-card" href="{{ url_for('main.technician_list') }}">
-                                    <span class="nav-link-icon" aria-hidden="true">{{ nav_icon("technicians") }}</span>
-                                    <span class="nav-link-text">
-                                        <span class="nav-link-title">Perfiles Técnicos</span>
-                                        <span class="nav-link-meta">Ficha y detalle por legajo</span>
-                                    </span>
-                                </a>
-                                <a class="nav-link-card" href="{{ url_for('main.technician_orders') }}">
-                                    <span class="nav-link-icon" aria-hidden="true">{{ nav_icon("orders") }}</span>
-                                    <span class="nav-link-text">
-                                        <span class="nav-link-title">Órdenes Técnicos</span>
-                                        <span class="nav-link-meta">Estado operativo por técnico</span>
-                                    </span>
-                                </a>
+                                {% call nav_group("nav_group_tecnicos", "Técnicos", "Perfiles y órdenes", "technicians", active_tecnicos) %}
+                                    <a class="nav-link-card nav-link-card-compact" href="{{ url_for('main.technician_list') }}">
+                                        <span class="nav-link-icon" aria-hidden="true">{{ nav_icon("technicians") }}</span>
+                                        <span class="nav-link-text">
+                                            <span class="nav-link-title">Perfiles Técnicos</span>
+                                            <span class="nav-link-meta">Ficha y detalle por legajo</span>
+                                        </span>
+                                    </a>
+                                    <a class="nav-link-card nav-link-card-compact" href="{{ url_for('main.technician_orders') }}">
+                                        <span class="nav-link-icon" aria-hidden="true">{{ nav_icon("orders") }}</span>
+                                        <span class="nav-link-text">
+                                            <span class="nav-link-title">Órdenes Técnicos</span>
+                                            <span class="nav-link-meta">Estado operativo por técnico</span>
+                                        </span>
+                                    </a>
+                                {% endcall %}
                             {% endif %}
                             {% if can_view_reports %}
-                                <a class="nav-link-card" href="{{ url_for('main.reports') }}">
-                                    <span class="nav-link-icon" aria-hidden="true">{{ nav_icon("reports") }}</span>
-                                    <span class="nav-link-text">
-                                        <span class="nav-link-title">Reportes</span>
-                                        <span class="nav-link-meta">Paneles y exportables</span>
-                                    </span>
-                                </a>
-                                <a class="nav-link-card" href="{{ url_for('main.performance') }}">
-                                    <span class="nav-link-icon" aria-hidden="true">{{ nav_icon("performance") }}</span>
-                                    <span class="nav-link-text">
-                                        <span class="nav-link-title">Desempeño</span>
-                                        <span class="nav-link-meta">Auditores y supervisores</span>
-                                    </span>
-                                </a>
+                                {% call nav_group("nav_group_analisis", "Análisis", "Reportes y desempeño", "reports", active_analisis) %}
+                                    <a class="nav-link-card nav-link-card-compact" href="{{ url_for('main.reports') }}">
+                                        <span class="nav-link-icon" aria-hidden="true">{{ nav_icon("reports") }}</span>
+                                        <span class="nav-link-text">
+                                            <span class="nav-link-title">Reportes</span>
+                                            <span class="nav-link-meta">Paneles y exportables</span>
+                                        </span>
+                                    </a>
+                                    <a class="nav-link-card nav-link-card-compact" href="{{ url_for('main.performance') }}">
+                                        <span class="nav-link-icon" aria-hidden="true">{{ nav_icon("performance") }}</span>
+                                        <span class="nav-link-text">
+                                            <span class="nav-link-title">Desempeño</span>
+                                            <span class="nav-link-meta">Auditores y supervisores</span>
+                                        </span>
+                                    </a>
+                                {% endcall %}
                             {% endif %}
                             {% if not is_supervisor %}
-                                <a class="nav-link-card" href="{{ url_for('main.equipment') }}">
-                                    <span class="nav-link-icon" aria-hidden="true">{{ nav_icon("equipment") }}</span>
-                                    <span class="nav-link-text">
-                                        <span class="nav-link-title">Equipos</span>
-                                        <span class="nav-link-meta">Inventario y asignaciones</span>
-                                    </span>
-                                </a>
-                                <a class="nav-link-card" href="{{ url_for('main.materials_stock') }}">
-                                    <span class="nav-link-icon" aria-hidden="true">{{ nav_icon("stock") }}</span>
-                                    <span class="nav-link-text">
-                                        <span class="nav-link-title">Stock</span>
-                                        <span class="nav-link-meta">Materiales y movimientos</span>
-                                    </span>
-                                </a>
-                                <a class="nav-link-card" href="{{ url_for('main.storage_locations') }}">
-                                    <span class="nav-link-icon" aria-hidden="true">{{ nav_icon("warehouse") }}</span>
-                                    <span class="nav-link-text">
-                                        <span class="nav-link-title">Almacenes</span>
-                                        <span class="nav-link-meta">Ubicaciones y depósitos</span>
-                                    </span>
-                                </a>
+                                {% call nav_group("nav_group_inventario", "Inventario", "Equipos, stock y almacenes", "stock", active_inventario) %}
+                                    <a class="nav-link-card nav-link-card-compact" href="{{ url_for('main.equipment') }}">
+                                        <span class="nav-link-icon" aria-hidden="true">{{ nav_icon("equipment") }}</span>
+                                        <span class="nav-link-text">
+                                            <span class="nav-link-title">Equipos</span>
+                                            <span class="nav-link-meta">Inventario y asignaciones</span>
+                                        </span>
+                                    </a>
+                                    <a class="nav-link-card nav-link-card-compact" href="{{ url_for('main.materials_stock') }}">
+                                        <span class="nav-link-icon" aria-hidden="true">{{ nav_icon("stock") }}</span>
+                                        <span class="nav-link-text">
+                                            <span class="nav-link-title">Stock</span>
+                                            <span class="nav-link-meta">Materiales y movimientos</span>
+                                        </span>
+                                    </a>
+                                    <a class="nav-link-card nav-link-card-compact" href="{{ url_for('main.storage_locations') }}">
+                                        <span class="nav-link-icon" aria-hidden="true">{{ nav_icon("warehouse") }}</span>
+                                        <span class="nav-link-text">
+                                            <span class="nav-link-title">Almacenes</span>
+                                            <span class="nav-link-meta">Ubicaciones y depósitos</span>
+                                        </span>
+                                    </a>
+                                {% endcall %}
                             {% endif %}
-                            {% if can_import %}
-                                <a class="nav-link-card" href="{{ url_for('main.imports') }}">
-                                    <span class="nav-link-icon" aria-hidden="true">{{ nav_icon("import") }}</span>
-                                    <span class="nav-link-text">
-                                        <span class="nav-link-title">Importar datos</span>
-                                        <span class="nav-link-meta">Cargas y sincronizaciones</span>
-                                    </span>
-                                </a>
-                            {% endif %}
-                            {% if can_view_si_ot %}
-                                <a class="nav-link-card" href="{{ url_for('main.si_ot_list') }}">
-                                    <span class="nav-link-icon" aria-hidden="true">{{ nav_icon("system") }}</span>
-                                    <span class="nav-link-text">
-                                        <span class="nav-link-title">Sistema Integral (OT)</span>
-                                        <span class="nav-link-meta">Órdenes sincronizadas</span>
-                                    </span>
-                                </a>
-                            {% endif %}
-                            {% if can_view_tbx_comparison %}
-                                <a class="nav-link-card" href="{{ url_for('main.si_comparativa') }}">
-                                    <span class="nav-link-icon" aria-hidden="true">{{ nav_icon("compare") }}</span>
-                                    <span class="nav-link-text">
-                                        <span class="nav-link-title">Comparativa TBX</span>
-                                        <span class="nav-link-meta">Descarga de materiales vs SI</span>
-                                    </span>
-                                </a>
+                            {% if can_import or can_view_si_ot or can_view_tbx_comparison %}
+                                {% call nav_group("nav_group_sistema", "Sistema", "Cargas, SI y comparativa", "system", active_sistema) %}
+                                    {% if can_import %}
+                                        <a class="nav-link-card nav-link-card-compact" href="{{ url_for('main.imports') }}">
+                                            <span class="nav-link-icon" aria-hidden="true">{{ nav_icon("import") }}</span>
+                                            <span class="nav-link-text">
+                                                <span class="nav-link-title">Importar datos</span>
+                                                <span class="nav-link-meta">Cargas y sincronizaciones</span>
+                                            </span>
+                                        </a>
+                                    {% endif %}
+                                    {% if can_view_si_ot %}
+                                        <a class="nav-link-card nav-link-card-compact" href="{{ url_for('main.si_ot_list') }}">
+                                            <span class="nav-link-icon" aria-hidden="true">{{ nav_icon("system") }}</span>
+                                            <span class="nav-link-text">
+                                                <span class="nav-link-title">Sistema Integral (OT)</span>
+                                                <span class="nav-link-meta">Órdenes sincronizadas</span>
+                                            </span>
+                                        </a>
+                                    {% endif %}
+                                    {% if can_view_tbx_comparison %}
+                                        <a class="nav-link-card nav-link-card-compact" href="{{ url_for('main.si_comparativa') }}">
+                                            <span class="nav-link-icon" aria-hidden="true">{{ nav_icon("compare") }}</span>
+                                            <span class="nav-link-text">
+                                                <span class="nav-link-title">Comparativa TBX</span>
+                                                <span class="nav-link-meta">Descarga de materiales vs SI</span>
+                                            </span>
+                                        </a>
+                                    {% endif %}
+                                {% endcall %}
                             {% endif %}
                         {% endif %}
                     {% else %}
@@ -538,38 +578,61 @@
             const nav = document.getElementById("main_nav");
             const backdrop = document.getElementById("nav_backdrop");
             const body = document.body;
-            const quickToggle = document.getElementById("nav_quick_toggle");
-            const quickLinks = document.getElementById("nav_quick_links");
             if (!topbar || !button || !nav || !backdrop || !body) {
                 return;
             }
 
-            function closeQuickLinks(immediate) {
-                if (!quickToggle || !quickLinks) {
+            const groups = Array.prototype.slice.call(nav.querySelectorAll("[data-nav-group]"));
+
+            function isMobileNav() {
+                return window.matchMedia("(max-width: 720px)").matches;
+            }
+
+            function getGroupParts(group) {
+                const toggle = group.querySelector("[data-nav-toggle]");
+                const panel = toggle ? document.getElementById(toggle.getAttribute("aria-controls")) : null;
+                return { toggle: toggle, panel: panel };
+            }
+
+            function closeGroup(group, immediate) {
+                const parts = getGroupParts(group);
+                if (!parts.toggle || !parts.panel) {
                     return;
                 }
-                quickToggle.setAttribute("aria-expanded", "false");
-                quickLinks.setAttribute("aria-hidden", "true");
+                parts.toggle.setAttribute("aria-expanded", "false");
+                parts.panel.setAttribute("aria-hidden", "true");
                 if (immediate) {
-                    quickLinks.classList.remove("is-open");
-                    quickLinks.style.maxHeight = "0px";
+                    group.classList.remove("is-open");
+                    parts.panel.style.maxHeight = "0px";
                     return;
                 }
-                quickLinks.style.maxHeight = quickLinks.scrollHeight + "px";
+                parts.panel.style.maxHeight = parts.panel.scrollHeight + "px";
                 requestAnimationFrame(function () {
-                    quickLinks.classList.remove("is-open");
-                    quickLinks.style.maxHeight = "0px";
+                    group.classList.remove("is-open");
+                    parts.panel.style.maxHeight = "0px";
                 });
             }
 
-            function openQuickLinks() {
-                if (!quickToggle || !quickLinks) {
+            function openGroup(group) {
+                groups.forEach(function (other) {
+                    if (other !== group) {
+                        closeGroup(other, true);
+                    }
+                });
+                const parts = getGroupParts(group);
+                if (!parts.toggle || !parts.panel) {
                     return;
                 }
-                quickToggle.setAttribute("aria-expanded", "true");
-                quickLinks.setAttribute("aria-hidden", "false");
-                quickLinks.classList.add("is-open");
-                quickLinks.style.maxHeight = quickLinks.scrollHeight + "px";
+                parts.toggle.setAttribute("aria-expanded", "true");
+                parts.panel.setAttribute("aria-hidden", "false");
+                group.classList.add("is-open");
+                parts.panel.style.maxHeight = isMobileNav() ? parts.panel.scrollHeight + "px" : "";
+            }
+
+            function closeAllGroups(immediate) {
+                groups.forEach(function (group) {
+                    closeGroup(group, immediate);
+                });
             }
 
             function setExpanded(expanded) {
@@ -579,7 +642,7 @@
                 body.classList.toggle("mobile-nav-open", expanded);
                 backdrop.hidden = !expanded;
                 if (!expanded) {
-                    closeQuickLinks(true);
+                    closeAllGroups(true);
                 }
             }
 
@@ -589,16 +652,31 @@
                 setExpanded(!expanded);
             });
 
-            if (quickToggle && quickLinks) {
-                quickToggle.addEventListener("click", function () {
-                    const expanded = quickToggle.getAttribute("aria-expanded") === "true";
-                    if (expanded) {
-                        closeQuickLinks(false);
+            groups.forEach(function (group) {
+                const parts = getGroupParts(group);
+                if (!parts.toggle) {
+                    return;
+                }
+                parts.toggle.addEventListener("click", function () {
+                    if (group.classList.contains("is-open")) {
+                        closeGroup(group, false);
+                    } else {
+                        openGroup(group);
+                    }
+                });
+            });
+
+            document.addEventListener("click", function (event) {
+                groups.forEach(function (group) {
+                    if (!group.classList.contains("is-open")) {
                         return;
                     }
-                    openQuickLinks();
+                    if (group.contains(event.target)) {
+                        return;
+                    }
+                    closeGroup(group, false);
                 });
-            }
+            });
 
             backdrop.addEventListener("click", function () {
                 setExpanded(false);
