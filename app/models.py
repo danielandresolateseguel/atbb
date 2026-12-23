@@ -3464,6 +3464,29 @@ TBX_SCORE_WEIGHTS = {
     "codigo_distinto": 3,
 }
 
+# Materiales que NO corresponde cruzar en la comparativa: no los descarga TBX
+# (ferreteria, serializados, equipo del cliente). Se excluyen de ambos lados
+# para no generar falsos "falta en SI" / "sobra en SI".
+TBX_EXCLUDED_MATERIAL_CODES = {
+    "1111",       # EQUIPO DEL CLIENTE
+    "170200004",  # FIJACION GRAMPA PLASTICA BLANCA RG 6
+    "170200005",  # FIJACION GRAMPA PLASTICA NEGRA RG 6
+    "170300004",  # FIJACION PRESCINTO PLASTICO NEGRO
+    "170400109",  # Tarjeta de identificacion para acometida (Drop)
+}
+TBX_EXCLUDED_DESC_KEYWORDS = ("EQUIPO DEL CLIENTE", "SERIAL", "FIJACIÓN", "FIJACION")
+
+
+def _tbx_material_excluded(code, desc):
+    """True si el material no debe cruzarse (por codigo o por descripcion)."""
+    code = ("" if code is None else str(code)).strip()
+    if code and code in TBX_EXCLUDED_MATERIAL_CODES:
+        return True
+    desc_up = (desc or "").strip().upper()
+    if not desc_up:
+        return False
+    return any(kw in desc_up for kw in TBX_EXCLUDED_DESC_KEYWORDS)
+
 
 def _tbx_row_dict(row):
     if row is None:
@@ -3646,8 +3669,15 @@ def _tbx_build_items(db, placeholder, tbx_gene_by_ot):
             continue
         si_id = si.get("id")
 
+        # Del lado TBX tambien se descartan los mismos materiales (por si el
+        # archivo los trajera), para no reportarlos como "falta en SI".
+        tbx_gene = {
+            c: v for c, v in tbx_gene.items()
+            if not _tbx_material_excluded(c, v.get("desc"))
+        }
+
         # Materiales del lado SI: se excluyen los serializados y los que TBX no
-        # descarga (ej. "EQUIPO DEL CLIENTE"), comparando solo materiales (GENE).
+        # descarga (ferreteria, "EQUIPO DEL CLIENTE"), comparando solo materiales (GENE).
         serialized_codes = {
             str(e.get("material"))
             for e in eq_by_id.get(si_id, [])
@@ -3659,10 +3689,7 @@ def _tbx_build_items(db, placeholder, tbx_gene_by_ot):
             if not code or code in serialized_codes:
                 continue
             desc = (m.get("material_desc") or "").strip()
-            desc_up = desc.upper()
-            if code == "1111" or "EQUIPO DEL CLIENTE" in desc_up:
-                continue
-            if "SERIAL" in desc_up:
+            if _tbx_material_excluded(code, desc):
                 continue
             qty = _tbx_to_float(m.get("cantidad"))
             cur = si_gene.get(code)
