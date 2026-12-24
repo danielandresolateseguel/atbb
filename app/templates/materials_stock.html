@@ -6,7 +6,7 @@
 <section class="section-heading">
     <div>
         <p class="eyebrow">Consulta operativa</p>
-        <h2>Stock de materiales por móvil</h2>
+        <h2>Stock de materiales por movil</h2>
     </div>
 </section>
 
@@ -14,10 +14,10 @@
     <form method="get" class="filter-grid">
         <label>
             <span>Buscar</span>
-            <input type="text" name="q" value="{{ filters['q'] }}" placeholder="Material, código o móvil">
+            <input type="text" name="q" value="{{ filters['q'] }}" placeholder="Material, codigo o movil">
         </label>
         <label>
-            <span>Móvil</span>
+            <span>Movil</span>
             <select name="mobile_code">
                 <option value="">Todos</option>
                 {% for mobile_code in mobile_codes %}
@@ -33,35 +33,182 @@
 </section>
 
 <section class="card table-card">
-    {% if rows %}
+    {% if groups %}
+        <div class="grouped-summary-meta">
+            <span class="badge badge-pruebas">{{ total_groups }} moviles</span>
+            <span class="badge badge-pruebas">{{ total_quantity|round(0)|int }} unidades</span>
+            <form method="get" class="grouped-page-size">
+                <input type="hidden" name="q" value="{{ filters['q'] }}">
+                <input type="hidden" name="mobile_code" value="{{ filters['mobile_code'] }}">
+                <label>
+                    <span>Por pagina</span>
+                    <select name="per_page" onchange="this.form.submit()">
+                        {% for opt in per_page_options %}
+                            <option value="{{ opt }}" {% if per_page == opt %}selected{% endif %}>{{ opt }}</option>
+                        {% endfor %}
+                    </select>
+                </label>
+            </form>
+        </div>
         <div class="table-wrap">
-            <table>
+            <table class="grouped-table">
                 <thead>
                     <tr>
-                        <th>Código material</th>
-                        <th>Material</th>
-                        <th>Móvil</th>
+                        <th>Movil</th>
                         <th>Responsable</th>
-                        <th>Descripción</th>
-                        <th>Cantidad</th>
+                        <th>Descripcion</th>
+                        <th class="grouped-col-count">Materiales</th>
+                        <th class="grouped-col-count">Unidades</th>
+                        <th class="grouped-col-toggle"></th>
                     </tr>
                 </thead>
                 <tbody>
-                    {% for row in rows %}
-                        <tr>
-                            <td>{{ row["material_code"] or "-" }}</td>
-                            <td>{{ row["material_name"] }}</td>
-                            <td><a class="table-link" href="{{ url_for('main.mobile_detail', mobile_code=row['mobile_code']) }}">{{ row["mobile_code"] }}</a></td>
-                            <td>{{ row["user_name"] or "-" }}</td>
-                            <td>{{ row["warehouse_description"] or "-" }}</td>
-                            <td>{{ row["quantity"]|round(0)|int }}</td>
+                    {% for group in groups %}
+                        <tr class="grouped-row" data-mobile="{{ group['mobile_code'] }}">
+                            <td><a class="table-link" href="{{ url_for('main.mobile_detail', mobile_code=group['mobile_code']) }}">{{ group["mobile_code"] }}</a></td>
+                            <td>{{ group["user_name"] or "-" }}</td>
+                            <td>{{ group["warehouse_description"] or "-" }}</td>
+                            <td class="grouped-col-count"><span class="badge badge-pruebas">{{ group["material_count"] }}</span></td>
+                            <td class="grouped-col-count"><span class="badge badge-pruebas">{{ group["total_quantity"]|round(0)|int }}</span></td>
+                            <td class="grouped-col-toggle">
+                                <button type="button" class="grouped-toggle" aria-expanded="false">
+                                    <span class="grouped-toggle-label">Ver materiales</span>
+                                    <span class="grouped-toggle-chevron" aria-hidden="true">▾</span>
+                                </button>
+                            </td>
+                        </tr>
+                        <tr class="grouped-detail-row" hidden>
+                            <td colspan="6">
+                                <div class="grouped-detail-body" data-state="idle"></div>
+                            </td>
                         </tr>
                     {% endfor %}
                 </tbody>
             </table>
         </div>
+        {% if total_pages > 1 %}
+            <div class="grouped-pagination">
+                {% if page > 1 %}
+                    <a class="button button-secondary" href="{{ url_for('main.materials_stock', q=filters['q'], mobile_code=filters['mobile_code'], per_page=per_page, page=page-1) }}">← Pag. {{ page - 1 }}</a>
+                {% endif %}
+                <span class="grouped-pagination-info">Pagina <b>{{ page }}</b> de {{ total_pages }} · {{ total_groups }} moviles</span>
+                {% if page < total_pages %}
+                    <a class="button button-secondary" href="{{ url_for('main.materials_stock', q=filters['q'], mobile_code=filters['mobile_code'], per_page=per_page, page=page+1) }}">Pag. {{ page + 1 }} →</a>
+                {% endif %}
+            </div>
+        {% endif %}
     {% else %}
         <p class="empty-state">No hay stock que coincida con el filtro.</p>
     {% endif %}
 </section>
+
+<script>
+    (function () {
+        const table = document.querySelector(".grouped-table");
+        if (!table) {
+            return;
+        }
+
+        const materialsUrl = {{ url_for('main.materials_stock_materials') | tojson }};
+
+        function renderMaterials(container, materials) {
+            container.innerHTML = "";
+            if (!materials.length) {
+                const empty = document.createElement("p");
+                empty.className = "empty-state";
+                empty.textContent = "Sin materiales para este movil.";
+                container.appendChild(empty);
+                return;
+            }
+            const grid = document.createElement("div");
+            grid.className = "grouped-items-grid";
+            materials.forEach(function (item) {
+                const row = document.createElement("div");
+                row.className = "grouped-item";
+
+                const name = document.createElement("span");
+                name.className = "grouped-item-primary";
+                const parts = [];
+                if (item.material_code) {
+                    parts.push(item.material_code);
+                }
+                if (item.material_name) {
+                    parts.push(item.material_name);
+                }
+                name.textContent = parts.join(" · ") || "-";
+                row.appendChild(name);
+
+                const quantity = document.createElement("span");
+                quantity.className = "badge badge-pruebas";
+                quantity.textContent = String(Math.round(Number(item.quantity) || 0));
+                row.appendChild(quantity);
+
+                grid.appendChild(row);
+            });
+            container.appendChild(grid);
+        }
+
+        async function loadMaterials(groupRow, detailRow) {
+            const body = detailRow.querySelector(".grouped-detail-body");
+            if (body.dataset.state === "loaded") {
+                return;
+            }
+            body.dataset.state = "loading";
+            body.textContent = "Cargando materiales...";
+
+            const params = new URLSearchParams({
+                mobile_code: groupRow.dataset.mobile || ""
+            });
+            params.set("_cb", String(Date.now()));
+
+            try {
+                const response = await fetch(materialsUrl + "?" + params.toString(), {
+                    credentials: "same-origin",
+                    cache: "no-store"
+                });
+                if (!response.ok) {
+                    throw new Error("HTTP " + response.status);
+                }
+                const data = await response.json();
+                renderMaterials(body, data.materials || []);
+                body.dataset.state = "loaded";
+            } catch (error) {
+                body.dataset.state = "idle";
+                body.textContent = "No se pudieron cargar los materiales. Intenta de nuevo.";
+            }
+        }
+
+        function setExpanded(groupRow, detailRow, expanded) {
+            detailRow.hidden = !expanded;
+            groupRow.classList.toggle("is-open", expanded);
+            const button = groupRow.querySelector(".grouped-toggle");
+            if (button) {
+                button.setAttribute("aria-expanded", expanded ? "true" : "false");
+                const label = button.querySelector(".grouped-toggle-label");
+                if (label) {
+                    label.textContent = expanded ? "Ocultar materiales" : "Ver materiales";
+                }
+            }
+        }
+
+        table.addEventListener("click", function (event) {
+            if (event.target.closest("a")) {
+                return;
+            }
+            const groupRow = event.target.closest(".grouped-row");
+            if (!groupRow) {
+                return;
+            }
+            const detailRow = groupRow.nextElementSibling;
+            if (!detailRow || !detailRow.classList.contains("grouped-detail-row")) {
+                return;
+            }
+            const expanded = !detailRow.hidden;
+            setExpanded(groupRow, detailRow, !expanded);
+            if (!expanded) {
+                loadMaterials(groupRow, detailRow);
+            }
+        });
+    }());
+</script>
 {% endblock %}

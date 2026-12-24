@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 
-{% block title %}Almacenes y móviles{% endblock %}
+{% block title %}Almacenes por centro{% endblock %}
 
 {% block content %}
 <section class="section-heading">
     <div>
         <p class="eyebrow">Consulta operativa</p>
-        <h2>Almacenes y móviles técnicos</h2>
+        <h2>Almacenes por centro</h2>
     </div>
 </section>
 
@@ -14,7 +14,7 @@
     <form method="get" class="filter-grid">
         <label>
             <span>Buscar</span>
-            <input type="text" name="q" value="{{ filters['q'] }}" placeholder="Código, usuario o almacén">
+            <input type="text" name="q" value="{{ filters['q'] }}" placeholder="Codigo, usuario o almacen">
         </label>
         <label>
             <span>Centro</span>
@@ -50,41 +50,232 @@
 </section>
 
 <section class="card table-card">
-    {% if rows %}
+    {% if groups %}
+        <div class="grouped-summary-meta">
+            <span class="badge badge-pruebas">{{ total_groups }} centros</span>
+            <span class="badge badge-pruebas">{{ total_warehouses }} almacenes</span>
+            <form method="get" class="grouped-page-size">
+                <input type="hidden" name="q" value="{{ filters['q'] }}">
+                <input type="hidden" name="center" value="{{ filters['center'] }}">
+                <input type="hidden" name="warehouse_type" value="{{ filters['warehouse_type'] }}">
+                <input type="hidden" name="enabled" value="{{ filters['enabled'] }}">
+                <label>
+                    <span>Por pagina</span>
+                    <select name="per_page" onchange="this.form.submit()">
+                        {% for opt in per_page_options %}
+                            <option value="{{ opt }}" {% if per_page == opt %}selected{% endif %}>{{ opt }}</option>
+                        {% endfor %}
+                    </select>
+                </label>
+            </form>
+        </div>
         <div class="table-wrap">
-            <table>
+            <table class="grouped-table">
                 <thead>
                     <tr>
                         <th>Centro</th>
-                        <th>Código</th>
-                        <th>Móvil</th>
-                        <th>Almacén</th>
-                        <th>Usuario</th>
-                        <th>Tipo</th>
-                        <th>Estado</th>
+                        <th class="grouped-col-count">Almacenes</th>
+                        <th class="grouped-col-count">Habilitados</th>
+                        <th class="grouped-col-count">Inhabilitados</th>
+                        <th class="grouped-col-toggle"></th>
                     </tr>
                 </thead>
                 <tbody>
-                    {% for row in rows %}
-                        <tr>
-                            <td>{{ row["center_name"] }}</td>
-                            <td>{{ row["warehouse_code"] }}</td>
-                            <td><a class="table-link" href="{{ url_for('main.mobile_detail', mobile_code=row['mobile_code']) }}">{{ row["mobile_code"] }}</a></td>
-                            <td>{{ row["warehouse_name"] }}</td>
-                            <td>{{ row["user_name"] or "-" }}</td>
-                            <td>{{ row["warehouse_type"] or "-" }}</td>
-                            <td>
-                                <span class="badge {% if row['is_enabled'] %}badge-aprobada{% else %}badge-rechazada{% endif %}">
-                                    {% if row["is_enabled"] %}Habilitado{% else %}Inhabilitado{% endif %}
-                                </span>
+                    {% for group in groups %}
+                        <tr class="grouped-row" data-center="{{ group['center_name'] }}">
+                            <td>{{ group["center_name"] }}</td>
+                            <td class="grouped-col-count"><span class="badge badge-pruebas">{{ group["warehouse_count"] }}</span></td>
+                            <td class="grouped-col-count"><span class="badge badge-aprobada">{{ group["enabled_count"] }}</span></td>
+                            <td class="grouped-col-count"><span class="badge badge-rechazada">{{ group["warehouse_count"] - group["enabled_count"] }}</span></td>
+                            <td class="grouped-col-toggle">
+                                <button type="button" class="grouped-toggle" aria-expanded="false">
+                                    <span class="grouped-toggle-label">Ver almacenes</span>
+                                    <span class="grouped-toggle-chevron" aria-hidden="true">▾</span>
+                                </button>
+                            </td>
+                        </tr>
+                        <tr class="grouped-detail-row" hidden>
+                            <td colspan="5">
+                                <div class="grouped-detail-body" data-state="idle"></div>
                             </td>
                         </tr>
                     {% endfor %}
                 </tbody>
             </table>
         </div>
+        {% if total_pages > 1 %}
+            <div class="grouped-pagination">
+                {% if page > 1 %}
+                    <a class="button button-secondary" href="{{ url_for('main.storage_locations', q=filters['q'], center=filters['center'], warehouse_type=filters['warehouse_type'], enabled=filters['enabled'], per_page=per_page, page=page-1) }}">← Pag. {{ page - 1 }}</a>
+                {% endif %}
+                <span class="grouped-pagination-info">Pagina <b>{{ page }}</b> de {{ total_pages }} · {{ total_groups }} centros</span>
+                {% if page < total_pages %}
+                    <a class="button button-secondary" href="{{ url_for('main.storage_locations', q=filters['q'], center=filters['center'], warehouse_type=filters['warehouse_type'], enabled=filters['enabled'], per_page=per_page, page=page+1) }}">Pag. {{ page + 1 }} →</a>
+                {% endif %}
+            </div>
+        {% endif %}
     {% else %}
         <p class="empty-state">No hay almacenes que coincidan con el filtro.</p>
     {% endif %}
 </section>
+
+<script>
+    (function () {
+        const table = document.querySelector(".grouped-table");
+        if (!table) {
+            return;
+        }
+
+        const locationsUrl = {{ url_for('main.storage_location_locations') | tojson }};
+        const mobilePattern = {{ url_for('main.mobile_detail', mobile_code='__mobile__') | tojson }};
+
+        function mobileLink(mobileCode) {
+            const link = document.createElement("a");
+            link.className = "table-link";
+            link.href = mobilePattern.replace("__mobile__", encodeURIComponent(mobileCode));
+            link.textContent = mobileCode;
+            return link;
+        }
+
+        function statusBadge(mobiles) {
+            const total = mobiles.length;
+            const enabled = mobiles.filter(function (m) { return m.is_enabled; }).length;
+            let cls = "badge-pruebas";
+            let text = total + " moviles";
+            if (total > 0 && enabled === total) {
+                cls = "badge-aprobada";
+                text = total > 1 ? total + " habilitados" : "Habilitado";
+            } else if (total > 0 && enabled === 0) {
+                cls = "badge-rechazada";
+                text = total > 1 ? total + " inhabilitados" : "Inhabilitado";
+            } else if (total > 1) {
+                text = enabled + "/" + total + " habilitados";
+            }
+            const badge = document.createElement("span");
+            badge.className = "badge " + cls;
+            badge.textContent = text;
+            return badge;
+        }
+
+        function renderLocations(container, locations) {
+            container.innerHTML = "";
+            if (!locations.length) {
+                const empty = document.createElement("p");
+                empty.className = "empty-state";
+                empty.textContent = "Sin almacenes para este centro.";
+                container.appendChild(empty);
+                return;
+            }
+            const grid = document.createElement("div");
+            grid.className = "grouped-items-grid";
+            locations.forEach(function (loc) {
+                const row = document.createElement("div");
+                row.className = "grouped-item";
+
+                const stack = document.createElement("span");
+                stack.className = "grouped-item-stack";
+
+                const name = document.createElement("span");
+                name.className = "grouped-item-primary";
+                const nameParts = [];
+                if (loc.warehouse_code) {
+                    nameParts.push(loc.warehouse_code);
+                }
+                if (loc.warehouse_name) {
+                    nameParts.push(loc.warehouse_name);
+                }
+                name.textContent = nameParts.join(" | ") || "-";
+                stack.appendChild(name);
+
+                const mobiles = document.createElement("span");
+                mobiles.className = "grouped-item-secondary";
+                if (!loc.mobiles || !loc.mobiles.length) {
+                    mobiles.textContent = "Sin moviles";
+                } else {
+                    loc.mobiles.forEach(function (item, index) {
+                        if (index > 0) {
+                            mobiles.appendChild(document.createTextNode(", "));
+                        }
+                        if (item.mobile_code) {
+                            mobiles.appendChild(mobileLink(item.mobile_code));
+                        } else {
+                            mobiles.appendChild(document.createTextNode("-"));
+                        }
+                        if (item.user_name) {
+                            mobiles.appendChild(document.createTextNode(" (" + item.user_name + ")"));
+                        }
+                    });
+                }
+                stack.appendChild(mobiles);
+                row.appendChild(stack);
+
+                row.appendChild(statusBadge(loc.mobiles || []));
+                grid.appendChild(row);
+            });
+            container.appendChild(grid);
+        }
+
+        async function loadLocations(groupRow, detailRow) {
+            const body = detailRow.querySelector(".grouped-detail-body");
+            if (body.dataset.state === "loaded") {
+                return;
+            }
+            body.dataset.state = "loading";
+            body.textContent = "Cargando almacenes...";
+
+            const params = new URLSearchParams({
+                center: groupRow.dataset.center || ""
+            });
+            params.set("_cb", String(Date.now()));
+
+            try {
+                const response = await fetch(locationsUrl + "?" + params.toString(), {
+                    credentials: "same-origin",
+                    cache: "no-store"
+                });
+                if (!response.ok) {
+                    throw new Error("HTTP " + response.status);
+                }
+                const data = await response.json();
+                renderLocations(body, data.locations || []);
+                body.dataset.state = "loaded";
+            } catch (error) {
+                body.dataset.state = "idle";
+                body.textContent = "No se pudieron cargar los almacenes. Intenta de nuevo.";
+            }
+        }
+
+        function setExpanded(groupRow, detailRow, expanded) {
+            detailRow.hidden = !expanded;
+            groupRow.classList.toggle("is-open", expanded);
+            const button = groupRow.querySelector(".grouped-toggle");
+            if (button) {
+                button.setAttribute("aria-expanded", expanded ? "true" : "false");
+                const label = button.querySelector(".grouped-toggle-label");
+                if (label) {
+                    label.textContent = expanded ? "Ocultar almacenes" : "Ver almacenes";
+                }
+            }
+        }
+
+        table.addEventListener("click", function (event) {
+            if (event.target.closest("a")) {
+                return;
+            }
+            const groupRow = event.target.closest(".grouped-row");
+            if (!groupRow) {
+                return;
+            }
+            const detailRow = groupRow.nextElementSibling;
+            if (!detailRow || !detailRow.classList.contains("grouped-detail-row")) {
+                return;
+            }
+            const expanded = !detailRow.hidden;
+            setExpanded(groupRow, detailRow, !expanded);
+            if (!expanded) {
+                loadLocations(groupRow, detailRow);
+            }
+        });
+    }());
+</script>
 {% endblock %}

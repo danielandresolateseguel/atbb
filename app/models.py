@@ -7117,27 +7117,13 @@ def fetch_equipment_summary(limit=15):
     return [dict(row) for row in rows]
 
 
-def fetch_storage_locations(filters=None):
-    filters = filters or {}
-    query = """
-        SELECT
-            storage_locations.id,
-            storage_locations.center_name,
-            storage_locations.warehouse_code,
-            storage_locations.warehouse_name,
-            storage_locations.user_name,
-            storage_locations.warehouse_type,
-            storage_locations.is_enabled,
-            mobile_units.mobile_code
-        FROM storage_locations
-        INNER JOIN mobile_units ON mobile_units.id = storage_locations.mobile_unit_id
-        WHERE 1 = 1
-    """
+def _storage_locations_filter_clause(filters):
+    clause = ""
     params = []
 
     search_term = (filters.get("q") or "").strip()
     if search_term:
-        query += """
+        clause += """
             AND (
                 storage_locations.center_name LIKE ?
                 OR storage_locations.warehouse_code LIKE ?
@@ -7150,20 +7136,101 @@ def fetch_storage_locations(filters=None):
         params.extend([like_value, like_value, like_value, like_value, like_value])
 
     if filters.get("center"):
-        query += " AND storage_locations.center_name = ?"
+        clause += " AND storage_locations.center_name = ?"
         params.append(filters["center"])
 
+    if filters.get("warehouse_code"):
+        clause += " AND storage_locations.warehouse_code = ?"
+        params.append(filters["warehouse_code"])
+
     if filters.get("warehouse_type"):
-        query += " AND storage_locations.warehouse_type = ?"
+        clause += " AND storage_locations.warehouse_type = ?"
         params.append(filters["warehouse_type"])
 
     if filters.get("enabled") in {"0", "1"}:
-        query += " AND storage_locations.is_enabled = ?"
+        clause += " AND storage_locations.is_enabled = ?"
         params.append(int(filters["enabled"]))
 
-    query += " ORDER BY storage_locations.center_name ASC, storage_locations.warehouse_code ASC"
+    return clause, params
+
+
+def fetch_storage_locations(filters=None):
+    filters = filters or {}
+    clause, params = _storage_locations_filter_clause(filters)
+    query = f"""
+        SELECT
+            storage_locations.id,
+            storage_locations.center_name,
+            storage_locations.warehouse_code,
+            storage_locations.warehouse_name,
+            storage_locations.user_name,
+            storage_locations.warehouse_type,
+            storage_locations.is_enabled,
+            mobile_units.mobile_code
+        FROM storage_locations
+        INNER JOIN mobile_units ON mobile_units.id = storage_locations.mobile_unit_id
+        WHERE 1 = 1
+        {clause}
+        ORDER BY storage_locations.center_name ASC, storage_locations.warehouse_code ASC
+    """
     rows = get_db().execute(query, params).fetchall()
     return [dict(row) for row in rows]
+
+
+def fetch_storage_location_center_groups(filters=None, limit=None, offset=None):
+    filters = filters or {}
+    clause, params = _storage_locations_filter_clause(filters)
+    query = f"""
+        SELECT
+            storage_locations.center_name,
+            COUNT(DISTINCT storage_locations.warehouse_code) AS warehouse_count,
+            COUNT(*) AS mobile_count,
+            SUM(CASE WHEN storage_locations.is_enabled = 1 THEN 1 ELSE 0 END) AS enabled_count
+        FROM storage_locations
+        INNER JOIN mobile_units ON mobile_units.id = storage_locations.mobile_unit_id
+        WHERE 1 = 1
+        {clause}
+        GROUP BY storage_locations.center_name
+        ORDER BY storage_locations.center_name ASC
+    """
+    if limit is not None:
+        query += " LIMIT ?"
+        params.append(int(limit))
+        if offset is not None:
+            query += " OFFSET ?"
+            params.append(int(offset))
+
+    rows = get_db().execute(query, params).fetchall()
+    return [dict(row) for row in rows]
+
+
+def fetch_storage_location_center_group_stats(filters=None):
+    filters = filters or {}
+    clause, params = _storage_locations_filter_clause(filters)
+    query = f"""
+        SELECT
+            COUNT(*) AS group_count,
+            COALESCE(SUM(warehouse_count), 0) AS warehouse_total,
+            COALESCE(SUM(mobile_count), 0) AS mobile_total
+        FROM (
+            SELECT
+                COUNT(DISTINCT storage_locations.warehouse_code) AS warehouse_count,
+                COUNT(*) AS mobile_count
+            FROM storage_locations
+            INNER JOIN mobile_units ON mobile_units.id = storage_locations.mobile_unit_id
+            WHERE 1 = 1
+            {clause}
+            GROUP BY storage_locations.center_name
+        ) AS grouped
+    """
+    row = get_db().execute(query, params).fetchone()
+    if not row:
+        return {"group_count": 0, "warehouse_total": 0, "mobile_total": 0}
+    return {
+        "group_count": row["group_count"] or 0,
+        "warehouse_total": row["warehouse_total"] or 0,
+        "mobile_total": row["mobile_total"] or 0,
+    }
 
 
 def fetch_equipment_inventory(filters=None):
@@ -7347,6 +7414,85 @@ def fetch_material_stock_rows(filters=None):
     query += " ORDER BY materials.material_name ASC, mobile_units.mobile_code ASC"
     rows = get_db().execute(query, params).fetchall()
     return [dict(row) for row in rows]
+
+
+def _material_stock_filter_clause(filters):
+    clause = ""
+    params = []
+
+    search_term = (filters.get("q") or "").strip()
+    if search_term:
+        clause += """
+            AND (
+                materials.material_code LIKE ?
+                OR materials.material_name LIKE ?
+                OR mobile_units.mobile_code LIKE ?
+                OR mobile_units.user_name LIKE ?
+            )
+        """
+        like_value = f"%{search_term}%"
+        params.extend([like_value, like_value, like_value, like_value])
+
+    if filters.get("mobile_code"):
+        clause += " AND mobile_units.mobile_code = ?"
+        params.append(filters["mobile_code"])
+
+    return clause, params
+
+
+def fetch_material_stock_groups(filters=None, limit=None, offset=None):
+    filters = filters or {}
+    clause, params = _material_stock_filter_clause(filters)
+    query = f"""
+        SELECT
+            mobile_units.mobile_code,
+            mobile_units.user_name,
+            mobile_units.warehouse_description,
+            COUNT(DISTINCT material_stock.material_id) AS material_count,
+            COALESCE(SUM(material_stock.quantity), 0) AS total_quantity
+        FROM material_stock
+        INNER JOIN materials ON materials.id = material_stock.material_id
+        INNER JOIN mobile_units ON mobile_units.id = material_stock.mobile_unit_id
+        WHERE 1 = 1
+        {clause}
+        GROUP BY mobile_units.id
+        ORDER BY mobile_units.mobile_code ASC
+    """
+    if limit is not None:
+        query += " LIMIT ?"
+        params.append(int(limit))
+        if offset is not None:
+            query += " OFFSET ?"
+            params.append(int(offset))
+
+    rows = get_db().execute(query, params).fetchall()
+    return [dict(row) for row in rows]
+
+
+def fetch_material_stock_group_stats(filters=None):
+    filters = filters or {}
+    clause, params = _material_stock_filter_clause(filters)
+    query = f"""
+        SELECT
+            COUNT(*) AS group_count,
+            COALESCE(SUM(total_quantity), 0) AS quantity_total
+        FROM (
+            SELECT SUM(material_stock.quantity) AS total_quantity
+            FROM material_stock
+            INNER JOIN materials ON materials.id = material_stock.material_id
+            INNER JOIN mobile_units ON mobile_units.id = material_stock.mobile_unit_id
+            WHERE 1 = 1
+            {clause}
+            GROUP BY mobile_units.id
+        ) AS grouped
+    """
+    row = get_db().execute(query, params).fetchone()
+    if not row:
+        return {"group_count": 0, "quantity_total": 0}
+    return {
+        "group_count": row["group_count"] or 0,
+        "quantity_total": row["quantity_total"] or 0,
+    }
 
 
 def fetch_distinct_storage_centers():

@@ -129,10 +129,14 @@ from app.models import (
     fetch_material_catalog,
     fetch_materials_summary,
     fetch_material_stock_rows,
+    fetch_material_stock_groups,
+    fetch_material_stock_group_stats,
     fetch_recent_audits,
     fetch_stock_stats,
     fetch_storage_locations,
     fetch_storage_locations_summary,
+    fetch_storage_location_center_groups,
+    fetch_storage_location_center_group_stats,
     fetch_technicians,
     fetch_technicians_for_export,
     fetch_technician_list_summary,
@@ -9036,14 +9040,75 @@ def storage_locations():
         "warehouse_type": request.args.get("warehouse_type", "").strip(),
         "enabled": request.args.get("enabled", "").strip(),
     }
-    rows = fetch_storage_locations(filters)
+
+    per_page_options = [25, 50, 100]
+    try:
+        per_page = int(request.args.get("per_page", "").strip())
+    except (TypeError, ValueError):
+        per_page = 50
+    if per_page not in per_page_options:
+        per_page = 50
+
+    try:
+        page = int(request.args.get("page", "1"))
+    except (TypeError, ValueError):
+        page = 1
+    if page < 1:
+        page = 1
+
+    stats = fetch_storage_location_center_group_stats(filters)
+    total_groups = stats["group_count"]
+    total_warehouses = stats["warehouse_total"]
+    total_mobiles = stats["mobile_total"]
+    total_pages = max(1, (total_groups + per_page - 1) // per_page)
+    if page > total_pages:
+        page = total_pages
+    offset = (page - 1) * per_page
+
+    groups = fetch_storage_location_center_groups(filters, limit=per_page, offset=offset)
     return render_template(
         "storage_locations.html",
-        rows=rows,
+        groups=groups,
         filters=filters,
+        page=page,
+        per_page=per_page,
+        per_page_options=per_page_options,
+        total_pages=total_pages,
+        total_groups=total_groups,
+        total_warehouses=total_warehouses,
+        total_mobiles=total_mobiles,
         centers=fetch_distinct_storage_centers(),
         warehouse_types=fetch_distinct_warehouse_types(),
     )
+
+
+@main.route("/storage-locations/locations")
+def storage_location_locations():
+    center = request.args.get("center", "").strip()
+    rows = fetch_storage_locations({"center": center})
+
+    locations = []
+    index = {}
+    for row in rows:
+        key = (row.get("warehouse_code"), row.get("warehouse_name"))
+        if key not in index:
+            entry = {
+                "warehouse_code": row.get("warehouse_code"),
+                "warehouse_name": row.get("warehouse_name"),
+                "mobiles": [],
+            }
+            index[key] = entry
+            locations.append(entry)
+        index[key]["mobiles"].append(
+            {
+                "mobile_code": row.get("mobile_code"),
+                "user_name": row.get("user_name"),
+                "warehouse_type": row.get("warehouse_type"),
+                "is_enabled": bool(row.get("is_enabled")),
+            }
+        )
+
+    return jsonify({"locations": locations})
 
 
 @main.route("/equipment")
@@ -9121,12 +9186,60 @@ def materials_stock():
         "q": request.args.get("q", "").strip(),
         "mobile_code": request.args.get("mobile_code", "").strip(),
     }
-    rows = fetch_material_stock_rows(filters)
+
+    per_page_options = [25, 50, 100]
+    try:
+        per_page = int(request.args.get("per_page", "").strip())
+    except (TypeError, ValueError):
+        per_page = 50
+    if per_page not in per_page_options:
+        per_page = 50
+
+    try:
+        page = int(request.args.get("page", "1"))
+    except (TypeError, ValueError):
+        page = 1
+    if page < 1:
+        page = 1
+
+    stats = fetch_material_stock_group_stats(filters)
+    total_groups = stats["group_count"]
+    total_quantity = stats["quantity_total"]
+    total_pages = max(1, (total_groups + per_page - 1) // per_page)
+    if page > total_pages:
+        page = total_pages
+    offset = (page - 1) * per_page
+
+    groups = fetch_material_stock_groups(filters, limit=per_page, offset=offset)
     return render_template(
         "materials_stock.html",
-        rows=rows,
+        groups=groups,
         filters=filters,
+        page=page,
+        per_page=per_page,
+        per_page_options=per_page_options,
+        total_pages=total_pages,
+        total_groups=total_groups,
+        total_quantity=total_quantity,
         mobile_codes=fetch_distinct_mobile_codes(),
+    )
+
+
+@main.route("/materials-stock/materials")
+def materials_stock_materials():
+    mobile_code = request.args.get("mobile_code", "").strip()
+    rows = fetch_material_stock_rows({"mobile_code": mobile_code})
+    return jsonify(
+        {
+            "materials": [
+                {
+                    "material_code": row.get("material_code"),
+                    "material_name": row.get("material_name"),
+                    "quantity": row.get("quantity") or 0,
+                }
+                for row in rows
+            ]
+        }
     )
 
 
