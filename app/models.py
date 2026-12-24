@@ -7206,9 +7206,108 @@ def fetch_equipment_inventory(filters=None):
         query += " AND equipment_inventory.warehouse_code = ?"
         params.append(filters["warehouse_code"])
 
+    if filters.get("material_code"):
+        query += " AND equipment_inventory.material_code = ?"
+        params.append(filters["material_code"])
+
     query += " ORDER BY equipment_inventory.center_name ASC, equipment_inventory.warehouse_code ASC, equipment_inventory.material_name ASC"
     rows = get_db().execute(query, params).fetchall()
     return [dict(row) for row in rows]
+
+
+def _equipment_inventory_filter_clause(filters):
+    clause = ""
+    params = []
+
+    search_term = (filters.get("q") or "").strip()
+    if search_term:
+        clause += """
+            AND (
+                equipment_inventory.serial_number LIKE ?
+                OR equipment_inventory.material_code LIKE ?
+                OR equipment_inventory.material_name LIKE ?
+                OR equipment_inventory.warehouse_code LIKE ?
+                OR equipment_inventory.warehouse_name LIKE ?
+            )
+        """
+        like_value = f"%{search_term}%"
+        params.extend([like_value, like_value, like_value, like_value, like_value])
+
+    if filters.get("center"):
+        clause += " AND equipment_inventory.center_name = ?"
+        params.append(filters["center"])
+
+    if filters.get("warehouse_code"):
+        clause += " AND equipment_inventory.warehouse_code = ?"
+        params.append(filters["warehouse_code"])
+
+    return clause, params
+
+
+def fetch_equipment_inventory_groups(filters=None, limit=None, offset=None):
+    filters = filters or {}
+    clause, params = _equipment_inventory_filter_clause(filters)
+    query = f"""
+        SELECT
+            equipment_inventory.center_name,
+            equipment_inventory.warehouse_code,
+            equipment_inventory.warehouse_name,
+            equipment_inventory.material_code,
+            equipment_inventory.material_name,
+            COUNT(*) AS serial_count
+        FROM equipment_inventory
+        WHERE 1 = 1
+        {clause}
+        GROUP BY
+            equipment_inventory.center_name,
+            equipment_inventory.warehouse_code,
+            equipment_inventory.warehouse_name,
+            equipment_inventory.material_code,
+            equipment_inventory.material_name
+        ORDER BY
+            equipment_inventory.center_name ASC,
+            equipment_inventory.warehouse_code ASC,
+            equipment_inventory.material_name ASC
+    """
+    if limit is not None:
+        query += " LIMIT ?"
+        params.append(int(limit))
+        if offset is not None:
+            query += " OFFSET ?"
+            params.append(int(offset))
+
+    rows = get_db().execute(query, params).fetchall()
+    return [dict(row) for row in rows]
+
+
+def fetch_equipment_inventory_group_stats(filters=None):
+    filters = filters or {}
+    clause, params = _equipment_inventory_filter_clause(filters)
+    query = f"""
+        SELECT
+            COUNT(*) AS group_count,
+            COALESCE(SUM(serial_count), 0) AS serial_total
+        FROM (
+            SELECT COUNT(*) AS serial_count
+            FROM equipment_inventory
+            WHERE 1 = 1
+            {clause}
+            GROUP BY
+                equipment_inventory.center_name,
+                equipment_inventory.warehouse_code,
+                equipment_inventory.warehouse_name,
+                equipment_inventory.material_code,
+                equipment_inventory.material_name
+        ) AS grouped
+    """
+    row = get_db().execute(query, params).fetchone()
+    if not row:
+        return {"group_count": 0, "serial_total": 0}
+    return {
+        "group_count": row["group_count"] or 0,
+        "serial_total": row["serial_total"] or 0,
+    }
+
 
 
 def fetch_material_stock_rows(filters=None):

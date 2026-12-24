@@ -109,6 +109,8 @@ from app.models import (
     fetch_distinct_warehouse_types,
     fetch_equipment_summary,
     fetch_equipment_inventory,
+    fetch_equipment_inventory_groups,
+    fetch_equipment_inventory_group_stats,
     fetch_mobile_audit_context,
     fetch_mobile_equipment,
     fetch_mobile_material_stock,
@@ -9051,13 +9053,65 @@ def equipment():
         "center": request.args.get("center", "").strip(),
         "warehouse_code": request.args.get("warehouse_code", "").strip(),
     }
-    rows = fetch_equipment_inventory(filters)
+
+    per_page_options = [25, 50, 100]
+    per_page_param = request.args.get("per_page", "").strip()
+    try:
+        per_page = int(per_page_param)
+    except (TypeError, ValueError):
+        per_page = 50
+    if per_page not in per_page_options:
+        per_page = 50
+
+    try:
+        page = int(request.args.get("page", "1"))
+    except (TypeError, ValueError):
+        page = 1
+    if page < 1:
+        page = 1
+
+    stats = fetch_equipment_inventory_group_stats(filters)
+    total_groups = stats["group_count"]
+    total_serials = stats["serial_total"]
+    total_pages = max(1, (total_groups + per_page - 1) // per_page)
+    if page > total_pages:
+        page = total_pages
+    offset = (page - 1) * per_page
+
+    groups = fetch_equipment_inventory_groups(filters, limit=per_page, offset=offset)
     return render_template(
         "equipment.html",
-        rows=rows,
+        groups=groups,
         filters=filters,
+        page=page,
+        per_page=per_page,
+        per_page_options=per_page_options,
+        total_pages=total_pages,
+        total_groups=total_groups,
+        total_serials=total_serials,
         centers=fetch_distinct_storage_centers(),
         warehouse_codes=fetch_distinct_warehouse_codes(),
+    )
+
+
+@main.route("/equipment/serials")
+def equipment_serials():
+    filters = {
+        "center": request.args.get("center", "").strip(),
+        "warehouse_code": request.args.get("warehouse_code", "").strip(),
+        "material_code": request.args.get("material_code", "").strip(),
+    }
+    rows = fetch_equipment_inventory(filters)
+    return jsonify(
+        {
+            "serials": [
+                {
+                    "serial_number": row.get("serial_number"),
+                    "mobile_code": row.get("mobile_code"),
+                }
+                for row in rows
+            ]
+        }
     )
 
 

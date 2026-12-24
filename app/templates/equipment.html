@@ -42,41 +42,191 @@
 </section>
 
 <section class="card table-card">
-    {% if rows %}
+    {% if groups %}
+        <div class="equipment-summary-meta">
+            <span class="badge badge-pruebas">{{ total_groups }} grupos</span>
+            <span class="badge badge-pruebas">{{ total_serials }} seriales</span>
+            <form method="get" class="equipment-page-size">
+                <input type="hidden" name="q" value="{{ filters['q'] }}">
+                <input type="hidden" name="center" value="{{ filters['center'] }}">
+                <input type="hidden" name="warehouse_code" value="{{ filters['warehouse_code'] }}">
+                <label>
+                    <span>Por pagina</span>
+                    <select name="per_page" onchange="this.form.submit()">
+                        {% for opt in per_page_options %}
+                            <option value="{{ opt }}" {% if per_page == opt %}selected{% endif %}>{{ opt }}</option>
+                        {% endfor %}
+                    </select>
+                </label>
+            </form>
+        </div>
         <div class="table-wrap">
-            <table>
+            <table class="equipment-groups-table">
                 <thead>
                     <tr>
                         <th>Centro</th>
                         <th>Almacen</th>
-                        <th>Movil</th>
                         <th>Codigo material</th>
                         <th>Material</th>
-                        <th>Serial</th>
+                        <th class="equipment-col-count">Seriales</th>
+                        <th class="equipment-col-toggle"></th>
                     </tr>
                 </thead>
                 <tbody>
-                    {% for row in rows %}
-                        <tr>
-                            <td>{{ row["center_name"] }}</td>
-                            <td>{{ row["warehouse_code"] }} | {{ row["warehouse_name"] }}</td>
-                            <td>
-                                {% if row["mobile_code"] %}
-                                    <a class="table-link" href="{{ url_for('main.mobile_detail', mobile_code=row['mobile_code']) }}">{{ row["mobile_code"] }}</a>
-                                {% else %}
-                                    -
-                                {% endif %}
+                    {% for group in groups %}
+                        <tr class="equipment-group-row"
+                            data-center="{{ group['center_name'] }}"
+                            data-warehouse="{{ group['warehouse_code'] }}"
+                            data-material="{{ group['material_code'] }}"
+                            data-count="{{ group['serial_count'] }}">
+                            <td>{{ group["center_name"] }}</td>
+                            <td>{{ group["warehouse_code"] }} | {{ group["warehouse_name"] }}</td>
+                            <td>{{ group["material_code"] }}</td>
+                            <td>{{ group["material_name"] }}</td>
+                            <td class="equipment-col-count"><span class="badge badge-pruebas">{{ group["serial_count"] }}</span></td>
+                            <td class="equipment-col-toggle">
+                                <button type="button" class="equipment-toggle" aria-expanded="false">
+                                    <span class="equipment-toggle-label">Ver seriales</span>
+                                    <span class="equipment-toggle-chevron" aria-hidden="true">▾</span>
+                                </button>
                             </td>
-                            <td>{{ row["material_code"] }}</td>
-                            <td>{{ row["material_name"] }}</td>
-                            <td>{{ row["serial_number"] }}</td>
+                        </tr>
+                        <tr class="equipment-detail-row" hidden>
+                            <td colspan="6">
+                                <div class="equipment-detail-body" data-state="idle"></div>
+                            </td>
                         </tr>
                     {% endfor %}
                 </tbody>
             </table>
         </div>
+        {% if total_pages > 1 %}
+            <div class="equipment-pagination">
+                {% if page > 1 %}
+                    <a class="button button-secondary" href="{{ url_for('main.equipment', q=filters['q'], center=filters['center'], warehouse_code=filters['warehouse_code'], per_page=per_page, page=page-1) }}">← Pag. {{ page - 1 }}</a>
+                {% endif %}
+                <span class="equipment-pagination-info">Pagina <b>{{ page }}</b> de {{ total_pages }} · {{ total_groups }} grupos</span>
+                {% if page < total_pages %}
+                    <a class="button button-secondary" href="{{ url_for('main.equipment', q=filters['q'], center=filters['center'], warehouse_code=filters['warehouse_code'], per_page=per_page, page=page+1) }}">Pag. {{ page + 1 }} →</a>
+                {% endif %}
+            </div>
+        {% endif %}
     {% else %}
         <p class="empty-state">No hay equipos que coincidan con el filtro.</p>
     {% endif %}
 </section>
+
+<script>
+    (function () {
+        const table = document.querySelector(".equipment-groups-table");
+        if (!table) {
+            return;
+        }
+
+        const serialsUrl = {{ url_for('main.equipment_serials') | tojson }};
+        const mobilePattern = {{ url_for('main.mobile_detail', mobile_code='__mobile__') | tojson }};
+
+        function mobileLink(mobileCode) {
+            const link = document.createElement("a");
+            link.className = "table-link";
+            link.href = mobilePattern.replace("__mobile__", encodeURIComponent(mobileCode));
+            link.textContent = mobileCode;
+            return link;
+        }
+
+        function renderSerials(container, serials) {
+            container.innerHTML = "";
+            if (!serials.length) {
+                const empty = document.createElement("p");
+                empty.className = "empty-state";
+                empty.textContent = "Sin seriales para este grupo.";
+                container.appendChild(empty);
+                return;
+            }
+            const grid = document.createElement("div");
+            grid.className = "equipment-serial-grid";
+            serials.forEach(function (item) {
+                const row = document.createElement("div");
+                row.className = "equipment-serial-item";
+
+                const serial = document.createElement("span");
+                serial.className = "equipment-serial-number";
+                serial.textContent = item.serial_number || "-";
+                row.appendChild(serial);
+
+                if (item.mobile_code) {
+                    row.appendChild(mobileLink(item.mobile_code));
+                } else {
+                    const dash = document.createElement("span");
+                    dash.className = "equipment-serial-mobile";
+                    dash.textContent = "-";
+                    row.appendChild(dash);
+                }
+                grid.appendChild(row);
+            });
+            container.appendChild(grid);
+        }
+
+        async function loadSerials(groupRow, detailRow) {
+            const body = detailRow.querySelector(".equipment-detail-body");
+            if (body.dataset.state === "loaded") {
+                return;
+            }
+            body.dataset.state = "loading";
+            body.textContent = "Cargando seriales...";
+
+            const params = new URLSearchParams({
+                center: groupRow.dataset.center || "",
+                warehouse_code: groupRow.dataset.warehouse || "",
+                material_code: groupRow.dataset.material || ""
+            });
+            params.set("_cb", String(Date.now()));
+
+            try {
+                const response = await fetch(serialsUrl + "?" + params.toString(), {
+                    credentials: "same-origin",
+                    cache: "no-store"
+                });
+                if (!response.ok) {
+                    throw new Error("HTTP " + response.status);
+                }
+                const data = await response.json();
+                renderSerials(body, data.serials || []);
+                body.dataset.state = "loaded";
+            } catch (error) {
+                body.dataset.state = "idle";
+                body.textContent = "No se pudieron cargar los seriales. Intenta de nuevo.";
+            }
+        }
+
+        function setExpanded(groupRow, detailRow, expanded) {
+            detailRow.hidden = !expanded;
+            groupRow.classList.toggle("is-open", expanded);
+            const button = groupRow.querySelector(".equipment-toggle");
+            if (button) {
+                button.setAttribute("aria-expanded", expanded ? "true" : "false");
+                const label = button.querySelector(".equipment-toggle-label");
+                if (label) {
+                    label.textContent = expanded ? "Ocultar seriales" : "Ver seriales";
+                }
+            }
+        }
+
+        table.addEventListener("click", function (event) {
+            const groupRow = event.target.closest(".equipment-group-row");
+            if (!groupRow) {
+                return;
+            }
+            const detailRow = groupRow.nextElementSibling;
+            if (!detailRow || !detailRow.classList.contains("equipment-detail-row")) {
+                return;
+            }
+            const expanded = !detailRow.hidden;
+            setExpanded(groupRow, detailRow, !expanded);
+            if (!expanded) {
+                loadSerials(groupRow, detailRow);
+            }
+        });
+    }());
+</script>
 {% endblock %}
