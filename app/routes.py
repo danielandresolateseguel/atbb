@@ -12785,6 +12785,7 @@ def si_comparativa():
     q = (request.args.get("q") or "").strip() or None
     centro = (request.args.get("centro") or "").strip() or None
     tipo = (request.args.get("tipo") or "").strip() or None
+    tec = (request.args.get("tec") or "").strip() or None
     desde = (request.args.get("desde") or "").strip() or None
     hasta = (request.args.get("hasta") or "").strip() or None
     try:
@@ -12799,7 +12800,7 @@ def si_comparativa():
     summary = fetch_tbx_comparison_summary(supervisors=supervisors, date_from=desde, date_to=hasta)
     data = fetch_tbx_comparison_ots(
         q=q, centro=centro, tipo=tipo, supervisors=supervisors,
-        page=page, per_page=50, date_from=desde, date_to=hasta,
+        page=page, per_page=50, date_from=desde, date_to=hasta, tec=tec,
     )
     centros = fetch_tbx_comparison_centros(supervisors=supervisors, date_from=desde, date_to=hasta)
     tec_ranking = fetch_tbx_technician_ranking(
@@ -12826,6 +12827,7 @@ def si_comparativa():
         q=q or "",
         centro=centro or "",
         tipo=tipo or "",
+        tec=tec or "",
         desde=desde or "",
         hasta=hasta or "",
         pull_state=get_si_pull_state(),

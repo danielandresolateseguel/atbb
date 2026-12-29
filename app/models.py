@@ -4007,7 +4007,7 @@ def fetch_tbx_comparison_centros(supervisors=None, date_from=None, date_to=None)
 
 
 def fetch_tbx_comparison_ots(q=None, centro=None, tipo=None, supervisors=None, page=1, per_page=50,
-                             date_from=None, date_to=None):
+                             date_from=None, date_to=None, tec=None):
     db = get_db()
     placeholder = "%s" if is_postgres() else "?"
     where = []
@@ -4018,6 +4018,14 @@ def fetch_tbx_comparison_ots(q=None, centro=None, tipo=None, supervisors=None, p
     if tipo:
         where.append("tipo_diferencia = " + placeholder)
         params.append(tipo)
+    if tec:
+        # Coincide por legajo exacto o por nombre parcial (busqueda libre).
+        where.append(
+            "(CAST(tecnico AS TEXT) = " + placeholder
+            + " OR UPPER(COALESCE(tecnico_nombre, '')) LIKE " + placeholder + ")"
+        )
+        params.append(str(tec))
+        params.append("%" + str(tec).upper() + "%")
     _tbx_scope_filter(where, params, supervisors, placeholder)
     _tbx_date_filter_clause(where, params, date_from, date_to, placeholder)
     where_sql = (" WHERE " + " AND ".join(where)) if where else ""
