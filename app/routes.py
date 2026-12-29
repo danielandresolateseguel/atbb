@@ -281,6 +281,7 @@ from app.models import (
     fetch_si_ot_no_realizadas_stats,
     fetch_si_ot_no_realizadas_list,
     run_tbx_comparison,
+    summarize_tbx_upload,
     fetch_tbx_comparison_summary,
     fetch_tbx_comparison_centros,
     fetch_tbx_comparison_ots,
@@ -12840,23 +12841,49 @@ def si_comparativa():
 
 @main.route("/si/comparativa/cargar", methods=["POST"])
 def si_comparativa_cargar():
-    """Sube el xlsx de TBX, acumula el detalle por OT y recalcula la comparativa."""
+    """Sube el xlsx de TBX, acumula el detalle por OT y recalcula la comparativa.
+
+    Con `preview=1` (llamada AJAX previa) solo devuelve un resumen del archivo para
+    que el operador lo valide antes de confirmar la carga; no toca la base."""
     if not _can_manage_tbx_comparison():
         abort(403)
+    is_preview = (request.form.get("preview") or "").strip() == "1"
     if not validate_csrf_token(request.form.get("csrf_token")):
+        if is_preview:
+            return jsonify({"ok": False, "error": "Token inválido. Refrescá la página e intentá de nuevo."}), 400
         flash("Token inválido. Refrescá la página y volvé a intentar.", "error")
         return redirect(url_for("main.si_comparativa"))
 
     comp_date = (request.form.get("comp_date") or "").strip()
     if not comp_date:
+        if is_preview:
+            return jsonify({"ok": False, "error": "Elegí la fecha de la descarga antes de subir el archivo."}), 400
         flash("Elegí la fecha de la descarga antes de subir el archivo.", "error")
         return redirect(url_for("main.si_comparativa"))
 
     try:
         fieldnames, rows, meta = parse_tabular_upload(request.files.get("tbx_file"))
     except Exception as exc:
+        if is_preview:
+            return jsonify({"ok": False, "error": f"No se pudo leer el archivo: {exc}"}), 400
         flash(f"No se pudo leer el archivo: {exc}", "error")
         return redirect(url_for("main.si_comparativa"))
+
+    if is_preview:
+        # Resumen para validar ANTES de cargar: filas, OT y días reales de descarga.
+        resumen = summarize_tbx_upload(rows)
+        if not resumen["filas"]:
+            return jsonify({"ok": False, "error": "El archivo no tiene filas con N° de OT."}), 400
+        return jsonify({
+            "ok": True,
+            "filename": meta.get("filename"),
+            "resumen": resumen,
+            "aviso": (
+                "Ninguna fila trae fecha de descarga legible: se usará la fecha tipeada para todas. "
+                "Revisá el archivo antes de confirmar."
+                if resumen["filas_sin_fecha"] == resumen["filas"] else None
+            ),
+        })
 
     user = current_user()
     try:
