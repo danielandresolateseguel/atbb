@@ -2204,12 +2204,6 @@ def init_db_postgres():
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_si_ot_realizadas_fecha_carga ON si_ot_realizadas (\"Fecha_Carga\")")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_si_ot_realizadas_centro ON si_ot_realizadas (\"Centro\")")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_si_ot_realizadas_estado ON si_ot_realizadas (estado_id)")
-        # La comparativa TBX resuelve la OT del SI por prefijo (n_ot LIKE 'PREFIJO%').
-        # Con el indice UNIQUE de n_ot (colacion por defecto) ese LIKE no usa indice y
-        # fuerza un seq scan; con text_pattern_ops el planner puede resolverlo por rango.
-        cursor.execute(
-            "CREATE INDEX IF NOT EXISTS idx_si_ot_realizadas_n_ot_pattern ON si_ot_realizadas (n_ot text_pattern_ops)"
-        )
     except Exception:
         pass
 
@@ -3606,50 +3600,6 @@ def _tbx_compare_sets(tbx_set, si_set):
     return diffs
 
 
-def _tbx_row_day(value):
-    """Normaliza la fecha de descarga del export de TBX ("dd/mm/yyyy HH:MM:SS")
-    a un dia ISO "yyyy-mm-dd". Devuelve None si no se puede interpretar."""
-    raw = (value or "").strip()
-    if not raw:
-        return None
-    candidate = raw.replace("T", " ").split(" ")[0]
-    for fmt in ("%d/%m/%Y", "%Y-%m-%d", "%d-%m-%Y", "%d/%m/%y"):
-        try:
-            return datetime.strptime(candidate, fmt).strftime("%Y-%m-%d")
-        except ValueError:
-            continue
-    return None
-
-
-def summarize_tbx_upload(rows):
-    """Resumen del archivo de TBX para validar ANTES de cargarlo: filas, OT y
-    rango de fechas reales de descarga detectado. No toca la base."""
-    ots = set()
-    days = set()
-    filas = 0
-    sin_fecha = 0
-    for r in rows or []:
-        n_ot = (r.get("nro_ot") or "").strip()
-        if not n_ot:
-            continue
-        filas += 1
-        ots.add(n_ot)
-        day = _tbx_row_day(r.get("fecha_descarga"))
-        if day:
-            days.add(day)
-        else:
-            sin_fecha += 1
-    ordered = sorted(days)
-    return {
-        "filas": filas,
-        "ots": len(ots),
-        "dias": len(ordered),
-        "desde": ordered[0] if ordered else None,
-        "hasta": ordered[-1] if ordered else None,
-        "filas_sin_fecha": sin_fecha,
-    }
-
-
 def _tbx_gene_from_rows(tbx_rows):
     """Agrupa las filas de una OT (solo materiales GENE, sin serializados) en
     codigo -> {qty, desc, serial}."""
@@ -3815,22 +3765,16 @@ def _tbx_build_items(db, placeholder, tbx_gene_by_ot):
 def run_tbx_comparison(rows, comp_date, uploaded_by_user=None, uploaded_by_name=None, source_filename=None):
     """Cruza la descarga de TBX contra el SI. El detalle de materiales (GENE) se
     ACUMULA por OT entre subidas: cada OT se compara contra TODO lo descargado en
-    TBX (sin importar el dia), ya que en el SI no hay fecha por material. La
-    acumulacion se llavea por el dia REAL de descarga de cada fila
-    (fecha_descarga) y se FUSIONA (upsert): re-subir un archivo actualiza lo
-    repetido y nunca borra el detalle historico; la fecha tipeada (comp_date)
-    queda solo como etiqueta de la corrida. Se persiste el RESULTADO (no el
-    archivo)."""
+    TBX (sin importar el dia), ya que en el SI no hay fecha por material. Re-subir
+    una fecha reemplaza solo el aporte de esa fecha. Se persiste el RESULTADO (no
+    el archivo)."""
     db = get_db()
     placeholder = "%s" if is_postgres() else "?"
     comp_date = (comp_date or "").strip()
     if not comp_date:
         raise ValueError("Debes indicar la fecha de la comparativa.")
 
-    # 1) Agrupar las filas del archivo por NRO OT y por día REAL de descarga
-    #    (fecha_descarga de cada fila). Si una fila no trae fecha interpretable,
-    #    se usa como fallback la fecha tipeada. Así la acumulación es idempotente:
-    #    re-subir un mismo día reemplaza SOLO ese día, sin depender de la fecha tipeada.
+    # 1) Agrupar las filas del archivo por NRO OT
     rows_by_ot = {}
     for r in rows or []:
         n_ot = (r.get("nro_ot") or "").strip()
@@ -3839,34 +3783,19 @@ def run_tbx_comparison(rows, comp_date, uploaded_by_user=None, uploaded_by_name=
         rows_by_ot.setdefault(n_ot, []).append(r)
     file_ots = list(rows_by_ot.keys())
 
-    gene_by_ot_day = {}   # ot -> { day -> { code -> {qty, desc, serial} } }
-    for ot, ot_rows in rows_by_ot.items():
-        by_day = {}
-        for r in ot_rows:
-            day = _tbx_row_day(r.get("fecha_descarga")) or comp_date
-            by_day.setdefault(day, []).append(r)
-        gene_by_ot_day[ot] = {}
-        for day, day_rows in by_day.items():
-            gene_by_ot_day[ot][day] = _tbx_gene_from_rows(day_rows)
-
-    # 2) Acumular el detalle en tbx_ot_materials FUSIONANDO (nunca borra): upsert
-    #    por (OT, día real, código). Re-subir un archivo actualiza las filas
-    #    repetidas y CONSERVA lo ya acumulado (de cargas previas o de días que el
-    #    export actual ya no traiga), para no perder descargas históricas.
-    gene_params = []
-    for ot, days in gene_by_ot_day.items():
-        for day, gene in days.items():
-            for code, val in gene.items():
-                gene_params.append(
-                    (ot, code, val.get("desc"), _tbx_to_float(val.get("qty")), day, source_filename)
-                )
-    if gene_params:
+    # 2) Reemplazar el aporte de ESTA fecha en el detalle acumulado de TBX
+    db.execute(f"DELETE FROM tbx_ot_materials WHERE source_comp_date = {placeholder}", (comp_date,))
+    mat_params = []
+    for ot in file_ots:
+        for code, val in _tbx_gene_from_rows(rows_by_ot[ot]).items():
+            mat_params.append(
+                (ot, code, val.get("desc"), _tbx_to_float(val.get("qty")), comp_date, source_filename)
+            )
+    if mat_params:
         db.executemany(
             "INSERT INTO tbx_ot_materials (tbx_ot, material_codigo, descripcion, cantidad, source_comp_date, source_filename) "
-            f"VALUES ({', '.join([placeholder] * 6)}) "
-            "ON CONFLICT (tbx_ot, source_comp_date, material_codigo) DO UPDATE SET "
-            "descripcion = excluded.descripcion, cantidad = excluded.cantidad, source_filename = excluded.source_filename",
-            gene_params,
+            f"VALUES ({', '.join([placeholder] * 6)})",
+            mat_params,
         )
 
     # 3) Recalcular las OT tocadas por este archivo usando el detalle ACUMULADO

@@ -25,9 +25,9 @@
             Descarga de materiales — diferencias TBX / SI
         </h1>
         <p style="margin:6px 0 0;color:#e2e8f0;line-height:1.4;font-weight:600;">
-            El detalle de materiales de TBX se <b>acumula por OT entre subidas</b> (llaveado por el
-            <b>día real de descarga</b>): cada OT se compara contra todo lo descargado, sin importar el día.
-            Así una descarga registrada en TBX un día distinto al de la OT deja de figurar como diferencia.
+            El detalle de materiales de TBX se <b>acumula por OT entre subidas</b>: cada OT se compara contra
+            todo lo descargado, sin importar el día. Así una descarga registrada en TBX un día distinto al de la
+            OT deja de figurar como diferencia.
         </p>
     </div>
 
@@ -69,11 +69,9 @@
         <div style="font-size:13px;font-weight:800;color:#0f172a;margin-bottom:4px;">Subir descarga de TBX</div>
         <div style="font-size:12px;color:#475569;font-weight:600;margin-bottom:12px;">
             El archivo <b>no se guarda</b>: se lee, se acumula por OT y se recalcula la comparativa.
-            La acumulación se llavea por el <b>día real de descarga</b> de cada fila y se <b>fusiona</b>:
-            re-subir un mismo día actualiza lo repetido y <b>conserva</b> lo ya acumulado (nunca borra).
-            Podés subir un archivo de <b>uno o varios días</b> sin duplicar.
+            Si volvés a subir la misma fecha, reemplaza lo aportado por esa fecha; las demás fechas se conservan.
         </div>
-        <form id="tbx-upload-form" method="POST" action="{{ url_for('main.si_comparativa_cargar') }}"
+        <form method="POST" action="{{ url_for('main.si_comparativa_cargar') }}"
               enctype="multipart/form-data"
               style="display:grid;grid-template-columns:200px 1fr auto;gap:12px;align-items:end;">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -93,83 +91,6 @@
                 </button>
             </div>
         </form>
-        <div id="tbx-upload-msg" style="display:none;margin-top:10px;font-size:13px;font-weight:600;"></div>
-
-        {# Modal de confirmación: resumen del archivo ANTES de cargarlo #}
-        <div id="tbx-preview-overlay"
-             style="display:none;position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:1000;align-items:center;justify-content:center;padding:16px;">
-            <div style="background:#fff;border-radius:16px;max-width:520px;width:100%;padding:20px 22px;box-shadow:0 20px 50px rgba(15,23,42,.35);">
-                <div style="font-size:16px;font-weight:800;color:#0f172a;margin-bottom:4px;">Revisá antes de cargar</div>
-                <div style="font-size:12px;color:#475569;font-weight:600;margin-bottom:14px;">Estos son los datos detectados en el archivo. Confirmá para acumularlos y recalcular la comparativa.</div>
-                <div id="tbx-preview-body" style="font-size:13px;color:#0f172a;font-weight:600;line-height:1.7;"></div>
-                <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:18px;">
-                    <button type="button" id="tbx-preview-cancel"
-                            style="background:#f1f5f9;color:#334155;border:1px solid #cbd5e1;border-radius:10px;padding:10px 16px;font-weight:700;font-size:14px;cursor:pointer;">Cancelar</button>
-                    <button type="button" id="tbx-preview-confirm"
-                            style="background:#2563eb;color:#fff;border:0;border-radius:10px;padding:10px 18px;font-weight:700;font-size:14px;cursor:pointer;">Confirmar y comparar</button>
-                </div>
-            </div>
-        </div>
-        <script>
-        (function () {
-            var form = document.getElementById('tbx-upload-form');
-            if (!form) return;
-            var overlay = document.getElementById('tbx-preview-overlay');
-            var body = document.getElementById('tbx-preview-body');
-            var msg = document.getElementById('tbx-upload-msg');
-            var confirmed = false;
-            function showMsg(text, color) {
-                msg.textContent = text;
-                msg.style.color = color;
-                msg.style.display = 'block';
-            }
-            function fmtDay(iso) {
-                if (!iso) return '—';
-                var p = iso.split('-');
-                return p.length === 3 ? (p[2] + '/' + p[1] + '/' + p[0]) : iso;
-            }
-            form.addEventListener('submit', function (ev) {
-                if (confirmed) return;
-                ev.preventDefault();
-                msg.style.display = 'none';
-                var fd = new FormData(form);
-                fd.set('preview', '1');
-                var btn = form.querySelector('button[type="submit"]');
-                if (btn) { btn.disabled = true; btn.textContent = 'Leyendo…'; }
-                fetch(form.action, { method: 'POST', body: fd, headers: { 'X-Requested-With': 'fetch' } })
-                    .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
-                    .then(function (res) {
-                        var j = res.j || {};
-                        if (!res.ok || !j.ok) { showMsg(j.error || 'No se pudo leer el archivo.', '#b91c1c'); return; }
-                        var s = j.resumen || {};
-                        var rows = [
-                            'Archivo: <b>' + (j.filename || '—') + '</b>',
-                            'Filas con OT: <b>' + (s.filas || 0) + '</b> · OT distintas: <b>' + (s.ots || 0) + '</b>',
-                            'Días de descarga detectados: <b>' + (s.dias || 0) + '</b>' +
-                                (s.dias ? ' (' + fmtDay(s.desde) + ' → ' + fmtDay(s.hasta) + ')' : '')
-                        ];
-                        if (s.filas_sin_fecha) {
-                            rows.push('<span style="color:#b45309;">Filas sin fecha de descarga legible: <b>' + s.filas_sin_fecha + '</b> (se usa la fecha tipeada).</span>');
-                        }
-                        if (j.aviso) {
-                            rows.push('<span style="color:#b91c1c;font-weight:700;">' + j.aviso + '</span>');
-                        }
-                        body.innerHTML = rows.join('<br>');
-                        overlay.style.display = 'flex';
-                    })
-                    .catch(function () { showMsg('No se pudo leer el archivo. Reintentá.', '#b91c1c'); })
-                    .finally(function () { if (btn) { btn.disabled = false; btn.textContent = 'Comparar'; } });
-            });
-            document.getElementById('tbx-preview-cancel').addEventListener('click', function () {
-                overlay.style.display = 'none';
-            });
-            document.getElementById('tbx-preview-confirm').addEventListener('click', function () {
-                confirmed = true;
-                overlay.style.display = 'none';
-                form.submit();
-            });
-        })();
-        </script>
         {% if is_admin and has_comparison %}
         <form method="POST" action="{{ url_for('main.si_comparativa_reiniciar') }}"
               onsubmit="return confirm('¿Reiniciar la comparativa? Se vacía el estado acumulado (OT cargadas y diferencias). No afecta al Sistema Integral.');"
