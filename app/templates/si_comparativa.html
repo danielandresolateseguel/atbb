@@ -69,8 +69,9 @@
         <div style="font-size:13px;font-weight:800;color:#0f172a;margin-bottom:4px;">Subir descarga de TBX</div>
         <div style="font-size:12px;color:#475569;font-weight:600;margin-bottom:12px;">
             El archivo <b>no se guarda</b>: se lee, se acumula por OT y se recalcula la comparativa.
-            La acumulación se llavea por el <b>día real de descarga</b> de cada fila, así que podés subir
-            un archivo de <b>uno o varios días</b> sin duplicar: re-subir un mismo día reemplaza solo ese día.
+            La acumulación se llavea por el <b>día real de descarga</b> de cada fila y se <b>fusiona</b>:
+            re-subir un mismo día actualiza lo repetido y <b>conserva</b> lo ya acumulado (nunca borra).
+            Podés subir un archivo de <b>uno o varios días</b> sin duplicar.
         </div>
         <form id="tbx-upload-form" method="POST" action="{{ url_for('main.si_comparativa_cargar') }}"
               enctype="multipart/form-data"

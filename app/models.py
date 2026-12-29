@@ -3817,9 +3817,10 @@ def run_tbx_comparison(rows, comp_date, uploaded_by_user=None, uploaded_by_name=
     ACUMULA por OT entre subidas: cada OT se compara contra TODO lo descargado en
     TBX (sin importar el dia), ya que en el SI no hay fecha por material. La
     acumulacion se llavea por el dia REAL de descarga de cada fila
-    (fecha_descarga), asi re-subir un mismo dia reemplaza solo ese dia; la fecha
-    tipeada (comp_date) queda solo como etiqueta de la corrida. Se persiste el
-    RESULTADO (no el archivo)."""
+    (fecha_descarga) y se FUSIONA (upsert): re-subir un archivo actualiza lo
+    repetido y nunca borra el detalle historico; la fecha tipeada (comp_date)
+    queda solo como etiqueta de la corrida. Se persiste el RESULTADO (no el
+    archivo)."""
     db = get_db()
     placeholder = "%s" if is_postgres() else "?"
     comp_date = (comp_date or "").strip()
@@ -3839,7 +3840,6 @@ def run_tbx_comparison(rows, comp_date, uploaded_by_user=None, uploaded_by_name=
     file_ots = list(rows_by_ot.keys())
 
     gene_by_ot_day = {}   # ot -> { day -> { code -> {qty, desc, serial} } }
-    by_day_ots = {}       # day -> [ot, ...] presentes ese día (para el reemplazo)
     for ot, ot_rows in rows_by_ot.items():
         by_day = {}
         for r in ot_rows:
@@ -3848,16 +3848,11 @@ def run_tbx_comparison(rows, comp_date, uploaded_by_user=None, uploaded_by_name=
         gene_by_ot_day[ot] = {}
         for day, day_rows in by_day.items():
             gene_by_ot_day[ot][day] = _tbx_gene_from_rows(day_rows)
-            by_day_ots.setdefault(day, []).append(ot)
 
-    # 2) Reemplazar en el detalle acumulado SOLO los (OT, día) que trae el archivo
-    for day, ots in by_day_ots.items():
-        marks = ", ".join([placeholder] * len(ots))
-        db.execute(
-            f"DELETE FROM tbx_ot_materials WHERE source_comp_date = {placeholder} AND tbx_ot IN ({marks})",
-            [day] + ots,
-        )
-
+    # 2) Acumular el detalle en tbx_ot_materials FUSIONANDO (nunca borra): upsert
+    #    por (OT, día real, código). Re-subir un archivo actualiza las filas
+    #    repetidas y CONSERVA lo ya acumulado (de cargas previas o de días que el
+    #    export actual ya no traiga), para no perder descargas históricas.
     gene_params = []
     for ot, days in gene_by_ot_day.items():
         for day, gene in days.items():
@@ -3868,7 +3863,9 @@ def run_tbx_comparison(rows, comp_date, uploaded_by_user=None, uploaded_by_name=
     if gene_params:
         db.executemany(
             "INSERT INTO tbx_ot_materials (tbx_ot, material_codigo, descripcion, cantidad, source_comp_date, source_filename) "
-            f"VALUES ({', '.join([placeholder] * 6)})",
+            f"VALUES ({', '.join([placeholder] * 6)}) "
+            "ON CONFLICT (tbx_ot, source_comp_date, material_codigo) DO UPDATE SET "
+            "descripcion = excluded.descripcion, cantidad = excluded.cantidad, source_filename = excluded.source_filename",
             gene_params,
         )
 
