@@ -284,6 +284,7 @@ from app.models import (
     fetch_tbx_comparison_summary,
     fetch_tbx_comparison_centros,
     fetch_tbx_comparison_ots,
+    fetch_tbx_comparison_grouped,
     fetch_tbx_comparison_latest_summary,
     fetch_tbx_technician_ranking,
     fetch_tbx_reincidencia,
@@ -12786,6 +12787,7 @@ def si_comparativa():
     centro = (request.args.get("centro") or "").strip() or None
     tipo = (request.args.get("tipo") or "").strip() or None
     tec = (request.args.get("tec") or "").strip() or None
+    agrupar = (request.args.get("agrupar") or "").strip() == "1"
     desde = (request.args.get("desde") or "").strip() or None
     hasta = (request.args.get("hasta") or "").strip() or None
     try:
@@ -12798,10 +12800,20 @@ def si_comparativa():
     last_run = fetch_tbx_comparison_latest_summary()
     has_comparison = bool(last_run)
     summary = fetch_tbx_comparison_summary(supervisors=supervisors, date_from=desde, date_to=hasta)
-    data = fetch_tbx_comparison_ots(
-        q=q, centro=centro, tipo=tipo, supervisors=supervisors,
-        page=page, per_page=50, date_from=desde, date_to=hasta, tec=tec,
-    )
+    if agrupar:
+        data = fetch_tbx_comparison_grouped(
+            q=q, centro=centro, tipo=tipo, supervisors=supervisors,
+            page=page, per_page=15, date_from=desde, date_to=hasta, tec=tec,
+        )
+        rows = []
+        grupos = data["groups"]
+    else:
+        data = fetch_tbx_comparison_ots(
+            q=q, centro=centro, tipo=tipo, supervisors=supervisors,
+            page=page, per_page=50, date_from=desde, date_to=hasta, tec=tec,
+        )
+        rows = data["rows"]
+        grupos = []
     centros = fetch_tbx_comparison_centros(supervisors=supervisors, date_from=desde, date_to=hasta)
     tec_ranking = fetch_tbx_technician_ranking(
         supervisors=supervisors, centro=centro, date_from=desde, date_to=hasta,
@@ -12815,7 +12827,9 @@ def si_comparativa():
         has_comparison=has_comparison,
         last_run=last_run,
         summary=summary,
-        rows=data["rows"],
+        rows=rows,
+        grupos=grupos,
+        agrupar=agrupar,
         total=data["total"],
         page=data["page"],
         per_page=data["per_page"],

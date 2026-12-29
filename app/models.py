@@ -4006,8 +4006,9 @@ def fetch_tbx_comparison_centros(supervisors=None, date_from=None, date_to=None)
     return out
 
 
-def fetch_tbx_comparison_ots(q=None, centro=None, tipo=None, supervisors=None, page=1, per_page=50,
-                             date_from=None, date_to=None, tec=None):
+def _tbx_ot_groups(q=None, centro=None, tipo=None, supervisors=None,
+                   date_from=None, date_to=None, tec=None):
+    """Devuelve la lista completa (sin paginar) de OT con diferencias, filtrada."""
     db = get_db()
     placeholder = "%s" if is_postgres() else "?"
     where = []
@@ -4086,13 +4087,76 @@ def fetch_tbx_comparison_ots(q=None, centro=None, tipo=None, supervisors=None, p
         g["last_comp_date"] = src.get("last_comp_date")
         g["source_days"] = int(src.get("source_days") or 0)
         result.append(g)
+    return result
 
+
+def fetch_tbx_comparison_ots(q=None, centro=None, tipo=None, supervisors=None, page=1, per_page=50,
+                             date_from=None, date_to=None, tec=None):
+    result = _tbx_ot_groups(q=q, centro=centro, tipo=tipo, supervisors=supervisors,
+                            date_from=date_from, date_to=date_to, tec=tec)
     total = len(result)
     total_pages = max(1, (total + per_page - 1) // per_page)
     page = max(1, min(page, total_pages))
     offset = (page - 1) * per_page
     return {
         "rows": result[offset:offset + per_page],
+        "total": total,
+        "page": page,
+        "per_page": per_page,
+        "total_pages": total_pages,
+    }
+
+
+def fetch_tbx_comparison_grouped(q=None, centro=None, tipo=None, supervisors=None, page=1, per_page=20,
+                                 date_from=None, date_to=None, tec=None):
+    """Igual que fetch_tbx_comparison_ots pero agrupa las OT por técnico.
+
+    Devuelve los técnicos paginados; cada grupo trae sus OT con diferencias.
+    """
+    result = _tbx_ot_groups(q=q, centro=centro, tipo=tipo, supervisors=supervisors,
+                            date_from=date_from, date_to=date_to, tec=tec)
+    groups = {}
+    order = []
+    for g in result:
+        tecnico = g.get("tecnico")
+        nombre = g.get("tecnico_nombre")
+        key = (tecnico, nombre)
+        entry = groups.get(key)
+        if entry is None:
+            entry = {
+                "tecnico": tecnico,
+                "tecnico_nombre": nombre,
+                "supervisor": g.get("supervisor"),
+                "centro": g.get("centro"),
+                "centro_desc": g.get("centro_desc"),
+                "ots": [],
+                "dif_count": 0,
+                "tipos": set(),
+            }
+            groups[key] = entry
+            order.append(key)
+        entry["ots"].append(g)
+        entry["dif_count"] += g.get("dif_count", 0)
+        entry["tipos"].update(g.get("tipos") or [])
+        if not entry.get("supervisor") and g.get("supervisor"):
+            entry["supervisor"] = g.get("supervisor")
+
+    grouped = []
+    for key in order:
+        e = groups[key]
+        e["tipos"] = sorted(t for t in e["tipos"] if t)
+        e["tipos_labels"] = [TBX_TIPO_DIFERENCIA_LABELS.get(t, t) for t in e["tipos"]]
+        e["ot_count"] = len(e["ots"])
+        grouped.append(e)
+
+    grouped.sort(key=lambda x: (-x["dif_count"], str(x["tecnico_nombre"] or "")))
+
+    total = len(grouped)
+    total_pages = max(1, (total + per_page - 1) // per_page)
+    page = max(1, min(page, total_pages))
+    offset = (page - 1) * per_page
+    return {
+        "groups": grouped[offset:offset + per_page],
         "total": total,
         "page": page,
         "per_page": per_page,
