@@ -171,6 +171,93 @@
             </button>
         </form>
         {% endif %}
+
+        <div style="margin-top:16px;padding-top:14px;border-top:1px solid #f1f5f9;">
+            <div style="font-size:13px;font-weight:800;color:#0f172a;margin-bottom:4px;">Operadores de fieldmanager (técnicos)</div>
+            <div style="font-size:12px;color:#475569;font-weight:600;margin-bottom:10px;">
+                Subí un Excel con el <b>usuario de fieldmanager</b> de cada técnico (columnas: <b>Usuario</b> o <b>Operador</b>, y opcional <b>Nombre</b> / <b>Apellido</b>).
+                Mientras haya operadores cargados, las descargas hechas por usuarios que no figuren en la lista (ej. soporte)
+                <b>no se cruzan</b>, evitando falsos “Sobra en SI”.
+                <br>
+                <span style="color:#92400e;font-weight:700;">Tip:</span> al descargar de fieldmanager, usá el rango de <b>“Fecha Últ Mod”</b> lo más amplio posible
+                (ej. desde el día 1) para que cada OT venga completa.
+                <br>
+                <span style="color:#92400e;font-weight:700;">Importante:</span> el filtro se aplica al procesar cada archivo. Para limpiar lo ya acumulado, volvé a subir esas fechas o usá <b>Reiniciar comparativa</b> y recargá.
+            </div>
+            <form method="POST" action="{{ url_for('main.si_comparativa_operadores_cargar') }}"
+                  enctype="multipart/form-data"
+                  style="display:grid;grid-template-columns:1fr auto;gap:12px;align-items:end;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <div>
+                    <label style="font-size:13px;color:#0f172a;font-weight:700;display:block;margin-bottom:6px;">Archivo .xlsx de operadores</label>
+                    <input type="file" name="operadores_file" accept=".xlsx,.csv"
+                           style="width:100%;padding:9px 12px;border-radius:10px;border:1px solid #94a3b8;color:#0f172a;font-weight:500;background:#fff;">
+                </div>
+                <button type="submit" style="background:#0f766e;color:#fff;border:0;border-radius:10px;padding:11px 18px;font-weight:700;font-size:14px;cursor:pointer;">
+                    Cargar operadores
+                </button>
+            </form>
+            {% if fm_operators %}
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:12px;">
+                <details style="font-size:12px;color:#334155;font-weight:600;">
+                    <summary style="cursor:pointer;font-weight:700;color:#0f766e;">
+                        {{ fm_operators|length }} operador(es) cargado(s) · filtro activo
+                    </summary>
+                    <div style="margin-top:8px;max-height:220px;overflow:auto;border:1px solid #e2e8f0;border-radius:10px;">
+                        <table class="tbx-detail-table">
+                            <thead><tr><th>Usuario</th><th>Técnico</th></tr></thead>
+                            <tbody>
+                                {% for op in fm_operators %}
+                                <tr>
+                                    <td style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">{{ op["operator_code"] }}</td>
+                                    <td>{{ op["technician_name"] or '—' }}</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </details>
+                <form method="POST" action="{{ url_for('main.si_comparativa_operadores_limpiar') }}"
+                      onsubmit="return confirm('¿Vaciar el maestro de operadores? La comparativa volverá a cruzar TODAS las descargas.');"
+                      style="margin:0;">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <button type="submit" style="background:#fff;color:#b91c1c;border:1px solid #fecaca;border-radius:10px;padding:9px 16px;font-weight:700;font-size:13px;cursor:pointer;">
+                        Vaciar maestro
+                    </button>
+                </form>
+            </div>
+            {% else %}
+            <div style="margin-top:10px;font-size:12px;font-weight:700;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:8px 12px;">
+                Sin operadores cargados: se cruzan todas las descargas (incluidas las de soporte).
+            </div>
+            {% endif %}
+            {% if fm_unmapped %}
+            <details style="margin-top:12px;font-size:12px;color:#334155;font-weight:600;">
+                <summary style="cursor:pointer;font-weight:700;color:#b45309;">
+                    Operadores excluidos por el filtro ({{ fm_unmapped|length }})
+                </summary>
+                <div style="margin-top:6px;color:#475569;font-weight:600;">
+                    Estos usuarios aparecieron en archivos de TBX pero no están en el maestro, por eso su descarga
+                    <b>no se cruzó</b>. Si alguno es un técnico real, agregalo al maestro y volvé a subir la fecha.
+                </div>
+                <div style="margin-top:8px;max-height:220px;overflow:auto;border:1px solid #e2e8f0;border-radius:10px;">
+                    <table class="tbx-detail-table">
+                        <thead><tr><th>Usuario</th><th>Filas omitidas</th><th>Última fecha</th><th>Archivo</th></tr></thead>
+                        <tbody>
+                            {% for op in fm_unmapped %}
+                            <tr>
+                                <td style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">{{ op["operator_code"] }}</td>
+                                <td>{{ op["seen_count"] or 0 }}</td>
+                                <td>{{ op["last_comp_date"] or '—' }}</td>
+                                <td style="font-size:11px;color:#64748b;">{{ op["last_filename"] or '—' }}</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </details>
+            {% endif %}
+        </div>
     </div>
     {% endif %}
 

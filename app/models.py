@@ -1528,6 +1528,27 @@ def init_db():
         CREATE INDEX IF NOT EXISTS idx_tbx_otm_ot ON tbx_ot_materials (tbx_ot);
         CREATE INDEX IF NOT EXISTS idx_tbx_otm_date ON tbx_ot_materials (source_comp_date);
 
+        -- Maestro de operadores de fieldmanager que corresponden a tecnicos.
+        -- Permite descartar del cruce las filas descargadas por usuarios que no son
+        -- tecnicos (ej. soporte, que descarga a destiempo). Si esta vacio, no filtra.
+        CREATE TABLE IF NOT EXISTS tbx_fm_operators (
+            operator_code TEXT PRIMARY KEY,
+            technician_name TEXT,
+            source_filename TEXT,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+
+        -- Operadores vistos en archivos de TBX que NO estan en el maestro (por
+        -- eso sus descargas se excluyen). Sirve para auditar: los usuarios de
+        -- soporte aparecen aqui, y tambien alerta si falta un tecnico en el maestro.
+        CREATE TABLE IF NOT EXISTS tbx_fm_unmapped_operators (
+            operator_code TEXT PRIMARY KEY,
+            seen_count INTEGER NOT NULL DEFAULT 0,
+            last_comp_date TEXT,
+            last_filename TEXT,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+
         -- Estado ACTUAL por OT comparada. Incluye las OT SIN diferencias, que es
         -- el denominador necesario para calcular la tasa de falla por tecnico
         -- normalizada por carga (no castigar al que mas trabaja).
@@ -2486,6 +2507,29 @@ def init_db_postgres():
         connection.commit()
     except Exception:
         connection.rollback()
+
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS tbx_fm_operators (
+            operator_code TEXT PRIMARY KEY,
+            technician_name TEXT,
+            source_filename TEXT,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+        """
+    )
+
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS tbx_fm_unmapped_operators (
+            operator_code TEXT PRIMARY KEY,
+            seen_count INTEGER NOT NULL DEFAULT 0,
+            last_comp_date TEXT,
+            last_filename TEXT,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+        """
+    )
 
     cursor.execute(
         """
@@ -3542,6 +3586,145 @@ def _tbx_ot_prefix(n_ot):
     return s
 
 
+# Columnas aceptadas en el Excel maestro para identificar el operador de
+# fieldmanager y el nombre del tecnico (headers ya normalizados).
+TBX_FM_OPERATOR_KEYS = (
+    "usuario", "usuario_fm", "usuario_fieldmanager", "usuario_field_manager",
+    "operador", "operator", "user", "codigo_usuario", "tbx",
+)
+TBX_FM_NAME_KEYS = ("nombre_completo", "nombre_y_apellido", "tecnico", "nombre_tecnico")
+TBX_FM_FIRSTNAME_KEYS = ("nombre", "nombres")
+TBX_FM_LASTNAME_KEYS = ("apellido", "apellidos")
+
+
+def _tbx_first_value(row, keys):
+    for key in keys:
+        value = row.get(key)
+        if value is not None and str(value).strip():
+            return str(value).strip()
+    return None
+
+
+def _tbx_operator_code(value):
+    """Normaliza el operador de fieldmanager: 'U410464 - RC' -> 'u410464'."""
+    if value is None:
+        return None
+    token = re.split(r"[\s\-–]+", str(value).strip())[0].strip().lower()
+    return token or None
+
+
+def _tbx_fm_operator_dict(row):
+    d = _tbx_row_dict(row)
+    if not d:
+        return {}
+    d["technician_name"] = (d.get("technician_name") or "").strip() or None
+    return d
+
+
+def fetch_tbx_fm_operators():
+    """Maestro de operadores de fieldmanager que corresponden a tecnicos."""
+    db = get_db()
+    rows = db.execute(
+        "SELECT operator_code, technician_name, source_filename, updated_at "
+        "FROM tbx_fm_operators ORDER BY technician_name, operator_code"
+    ).fetchall()
+    return [_tbx_fm_operator_dict(r) for r in rows]
+
+
+def fetch_tbx_fm_operator_codes():
+    """Set de codigos de operador cargados. Vacio = sin filtro por operador."""
+    db = get_db()
+    codes = set()
+    for r in db.execute("SELECT operator_code FROM tbx_fm_operators").fetchall():
+        code = _tbx_operator_code(_tbx_row_dict(r).get("operator_code"))
+        if code:
+            codes.add(code)
+    return codes
+
+
+def replace_tbx_fm_operators(rows, source_filename=None):
+    """Reemplaza el maestro de operadores desde el Excel subido. Devuelve
+    (leidos, guardados, descartados)."""
+    db = get_db()
+    placeholder = "%s" if is_postgres() else "?"
+    params = []
+    seen = set()
+    descartados = 0
+    for r in rows or []:
+        code = _tbx_operator_code(_tbx_first_value(r, TBX_FM_OPERATOR_KEYS))
+        if not code:
+            descartados += 1
+            continue
+        if code in seen:
+            continue
+        seen.add(code)
+        nombre = _tbx_first_value(r, TBX_FM_NAME_KEYS)
+        if not nombre:
+            parts = [
+                _tbx_first_value(r, TBX_FM_FIRSTNAME_KEYS),
+                _tbx_first_value(r, TBX_FM_LASTNAME_KEYS),
+            ]
+            nombre = " ".join(p for p in parts if p) or None
+        params.append((code, nombre, source_filename))
+    db.execute("DELETE FROM tbx_fm_operators")
+    db.execute("DELETE FROM tbx_fm_unmapped_operators")
+    if params:
+        db.executemany(
+            "INSERT INTO tbx_fm_operators (operator_code, technician_name, source_filename) "
+            f"VALUES ({', '.join([placeholder] * 3)})",
+            params,
+        )
+    db.commit()
+    return {"leidos": len(rows or []), "guardados": len(params), "descartados": descartados}
+
+
+def clear_tbx_fm_operators():
+    db = get_db()
+    db.execute("DELETE FROM tbx_fm_operators")
+    db.execute("DELETE FROM tbx_fm_unmapped_operators")
+    db.commit()
+
+
+def fetch_tbx_fm_unmapped_operators():
+    """Operadores que aparecieron en TBX y no estan en el maestro (excluidos)."""
+    db = get_db()
+    rows = db.execute(
+        "SELECT operator_code, seen_count, last_comp_date, last_filename "
+        "FROM tbx_fm_unmapped_operators ORDER BY seen_count DESC, operator_code"
+    ).fetchall()
+    return [_tbx_row_dict(r) for r in rows]
+
+
+def _tbx_collect_unmapped_operators(rows, allowed_operators):
+    """Cuenta (operador -> cantidad de filas) de operadores NO tecnicos dentro de
+    un archivo de TBX. Solo aplica si hay maestro cargado (si no, no se filtra)."""
+    if not allowed_operators:
+        return {}
+    counts = {}
+    for r in rows or []:
+        if not (r.get("nro_ot") or "").strip():
+            continue
+        op = _tbx_operator_code(r.get("operador"))
+        if op and op not in allowed_operators:
+            counts[op] = counts.get(op, 0) + 1
+    return counts
+
+
+def _tbx_persist_unmapped_operators(counts, comp_date, source_filename):
+    if not counts:
+        return
+    db = get_db()
+    placeholder = "%s" if is_postgres() else "?"
+    sql = (
+        "INSERT INTO tbx_fm_unmapped_operators (operator_code, seen_count, last_comp_date, last_filename) "
+        f"VALUES ({placeholder}, {placeholder}, {placeholder}, {placeholder}) "
+        "ON CONFLICT (operator_code) DO UPDATE SET "
+        "seen_count = tbx_fm_unmapped_operators.seen_count + EXCLUDED.seen_count, "
+        "last_comp_date = EXCLUDED.last_comp_date, last_filename = EXCLUDED.last_filename"
+    )
+    db.executemany(sql, [(op, cnt, comp_date, source_filename) for op, cnt in counts.items()])
+
+
 def _tbx_compare_sets(tbx_set, si_set):
     """Compara dos dicts code -> {qty, desc, serial}. Devuelve la lista de diferencias."""
     diffs = []
@@ -3600,11 +3783,19 @@ def _tbx_compare_sets(tbx_set, si_set):
     return diffs
 
 
-def _tbx_gene_from_rows(tbx_rows):
+def _tbx_gene_from_rows(tbx_rows, allowed_operators=None):
     """Agrupa las filas de una OT (solo materiales GENE, sin serializados) en
-    codigo -> {qty, desc, serial}."""
+    codigo -> {qty, desc, serial}.
+
+    Si `allowed_operators` es un set no vacio, se descartan las filas cuyo
+    OPERADOR de fieldmanager no sea un tecnico del maestro (ej. soporte). Las
+    filas sin operador identificable se conservan (no se puede clasificar)."""
     gene = {}
     for r in tbx_rows:
+        if allowed_operators:
+            op = _tbx_operator_code(r.get("operador"))
+            if op and op not in allowed_operators:
+                continue
         if (r.get("tipo_descarga") or "").strip().lower() == "sin descarga":
             continue
         if (r.get("tipo_material") or "").strip().upper() == "SERI":
@@ -3784,10 +3975,14 @@ def run_tbx_comparison(rows, comp_date, uploaded_by_user=None, uploaded_by_name=
     file_ots = list(rows_by_ot.keys())
 
     # 2) Reemplazar el aporte de ESTA fecha en el detalle acumulado de TBX
+    #    Solo se cruzan filas descargadas por operadores tecnicos (si hay maestro);
+    #    las descargas del usuario de soporte no ensucian la comparativa.
+    allowed_operators = fetch_tbx_fm_operator_codes() or None
+    excluded_counts = _tbx_collect_unmapped_operators(rows, allowed_operators)
     db.execute(f"DELETE FROM tbx_ot_materials WHERE source_comp_date = {placeholder}", (comp_date,))
     mat_params = []
     for ot in file_ots:
-        for code, val in _tbx_gene_from_rows(rows_by_ot[ot]).items():
+        for code, val in _tbx_gene_from_rows(rows_by_ot[ot], allowed_operators).items():
             mat_params.append(
                 (ot, code, val.get("desc"), _tbx_to_float(val.get("qty")), comp_date, source_filename)
             )
@@ -3888,6 +4083,7 @@ def run_tbx_comparison(rows, comp_date, uploaded_by_user=None, uploaded_by_name=
         f"UPDATE tbx_comparison_runs SET total_ots = {placeholder}, mismatch_ots = {placeholder}, total_items = {placeholder} WHERE id = {placeholder}",
         (total_ots, mismatch_total, total_items, run_id),
     )
+    _tbx_persist_unmapped_operators(excluded_counts, comp_date, source_filename)
     db.commit()
 
     return {
@@ -3896,6 +4092,8 @@ def run_tbx_comparison(rows, comp_date, uploaded_by_user=None, uploaded_by_name=
         "mismatch_ots": mismatch_ots,
         "mismatch_ots_total": mismatch_total,
         "total_items": len(items),
+        "filtered_operators": bool(allowed_operators),
+        "excluded_operators": sorted(excluded_counts.keys()),
     }
 
 
@@ -3908,6 +4106,7 @@ def reset_tbx_comparison():
     db.execute("DELETE FROM tbx_comparison_runs")
     db.execute("DELETE FROM tbx_ot_status")
     db.execute("DELETE FROM tbx_comparison_history")
+    db.execute("DELETE FROM tbx_fm_unmapped_operators")
     db.commit()
 
 

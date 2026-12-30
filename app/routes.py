@@ -289,6 +289,10 @@ from app.models import (
     fetch_tbx_technician_ranking,
     fetch_tbx_reincidencia,
     reset_tbx_comparison,
+    fetch_tbx_fm_operators,
+    fetch_tbx_fm_unmapped_operators,
+    replace_tbx_fm_operators,
+    clear_tbx_fm_operators,
     TBX_TIPO_DIFERENCIA_LABELS,
 )
 from app.si_pull import (
@@ -12837,6 +12841,8 @@ def si_comparativa():
         centros=centros,
         tec_ranking=tec_ranking,
         reincidencia=reincidencia,
+        fm_operators=fetch_tbx_fm_operators(),
+        fm_unmapped=fetch_tbx_fm_unmapped_operators(),
         tipo_labels=TBX_TIPO_DIFERENCIA_LABELS,
         q=q or "",
         centro=centro or "",
@@ -12888,11 +12894,17 @@ def si_comparativa_cargar():
         flash(f"No se pudo procesar la comparativa: {exc}", "error")
         return redirect(url_for("main.si_comparativa"))
 
-    flash(
+    mensaje = (
         f"Descarga del {comp_date} procesada: {result['total_ots']} OT del archivo. "
-        f"Estado actual acumulado: {result['mismatch_ots_total']} OT con diferencias.",
-        "success",
+        f"Estado actual acumulado: {result['mismatch_ots_total']} OT con diferencias."
     )
+    excluidos = result.get("excluded_operators") or []
+    if excluidos:
+        mensaje += (
+            f" Se ignoraron descargas de {len(excluidos)} operador(es) que no están en el "
+            "maestro (ver «Operadores excluidos por el filtro»)."
+        )
+    flash(mensaje, "success")
     return redirect(url_for("main.si_comparativa"))
 
 
@@ -12910,5 +12922,56 @@ def si_comparativa_reiniciar():
     except Exception as exc:
         current_app.logger.exception("Error al reiniciar la comparativa TBX")
         flash(f"No se pudo reiniciar la comparativa: {exc}", "error")
+    return redirect(url_for("main.si_comparativa"))
+
+
+@main.route("/si/comparativa/operadores", methods=["POST"])
+def si_comparativa_operadores_cargar():
+    """Carga el maestro de operadores de fieldmanager (usuarios de tecnicos).
+    Se usa para ignorar descargas hechas por usuarios que no son tecnicos."""
+    if not _can_manage_tbx_comparison():
+        abort(403)
+    if not validate_csrf_token(request.form.get("csrf_token")):
+        flash("Token inválido. Refrescá la página y volvé a intentar.", "error")
+        return redirect(url_for("main.si_comparativa"))
+    try:
+        fieldnames, rows, meta = parse_tabular_upload(request.files.get("operadores_file"))
+    except Exception as exc:
+        flash(f"No se pudo leer el archivo de operadores: {exc}", "error")
+        return redirect(url_for("main.si_comparativa"))
+    try:
+        res = replace_tbx_fm_operators(rows, source_filename=meta.get("filename"))
+    except Exception as exc:
+        current_app.logger.exception("Error al cargar maestro de operadores TBX")
+        flash(f"No se pudo procesar el maestro de operadores: {exc}", "error")
+        return redirect(url_for("main.si_comparativa"))
+    if not res["guardados"]:
+        flash(
+            "No se detectó ninguna columna de usuario/operador. Encabezados esperados: "
+            "Usuario (o Operador) y, opcional, Nombre / Apellido.",
+            "error",
+        )
+    else:
+        msg = f"Maestro de operadores actualizado: {res['guardados']} técnico(s)."
+        if res["descartados"]:
+            msg += f" ({res['descartados']} fila(s) sin usuario, ignoradas)"
+        flash(msg, "success")
+    return redirect(url_for("main.si_comparativa"))
+
+
+@main.route("/si/comparativa/operadores/limpiar", methods=["POST"])
+def si_comparativa_operadores_limpiar():
+    """Vacía el maestro de operadores: vuelve a cruzar TODAS las descargas."""
+    if not _can_manage_tbx_comparison():
+        abort(403)
+    if not validate_csrf_token(request.form.get("csrf_token")):
+        flash("Token inválido. Refrescá la página y volvé a intentar.", "error")
+        return redirect(url_for("main.si_comparativa"))
+    try:
+        clear_tbx_fm_operators()
+        flash("Maestro de operadores vacío: la comparativa vuelve a cruzar todas las descargas.", "success")
+    except Exception as exc:
+        current_app.logger.exception("Error al vaciar maestro de operadores TBX")
+        flash(f"No se pudo vaciar el maestro de operadores: {exc}", "error")
     return redirect(url_for("main.si_comparativa"))
 
