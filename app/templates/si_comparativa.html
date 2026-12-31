@@ -7,7 +7,7 @@
                 <div style="font-size:11px;color:#64748b;font-weight:700;text-transform:uppercase;letter-spacing:.05em;">OT TBX</div>
                 <div style="font-weight:800;color:#0f172a;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:16px;">{{ g.tbx_ot }}</div>
                 <div style="font-size:12px;color:#475569;font-weight:600;margin-top:2px;">
-                    {% if g.si_ot %}SI: {{ g.si_ot }}{% else %}Sin OT en SI{% endif %}
+                    {% if g.si_ot %}{% if g.si_ot_id %}<a href="{{ url_for('main.si_ot_detail', ot_id=g.si_ot_id) }}" style="color:#1d4ed8;text-decoration:underline;" title="Ver esta OT en el Sistema Integral">SI: {{ g.si_ot }}</a>{% else %}SI: {{ g.si_ot }}{% endif %}{% else %}Sin OT en SI{% endif %}
                 </div>
                 <div style="font-size:11px;color:#64748b;font-weight:600;margin-top:2px;">
                     Última descarga TBX: {{ g.last_comp_date or '—' }}{% if g.source_days and g.source_days > 1 %} · {{ g.source_days }} días{% endif %}
@@ -548,7 +548,7 @@
                 <div style="font-size:11px;color:#64748b;font-weight:700;text-transform:uppercase;letter-spacing:.05em;">OT TBX</div>
                 <div style="font-weight:800;color:#0f172a;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:16px;">{{ g.tbx_ot }}</div>
                 <div style="font-size:12px;color:#475569;font-weight:600;margin-top:2px;">
-                    {% if g.si_ot %}SI: {{ g.si_ot }}{% else %}Sin OT en SI{% endif %}
+                    {% if g.si_ot %}{% if g.si_ot_id %}<a href="{{ url_for('main.si_ot_detail', ot_id=g.si_ot_id) }}" style="color:#1d4ed8;text-decoration:underline;" title="Ver esta OT en el Sistema Integral">SI: {{ g.si_ot }}</a>{% else %}SI: {{ g.si_ot }}{% endif %}{% else %}Sin OT en SI{% endif %}
                 </div>
                 <div style="font-size:11px;color:#64748b;font-weight:600;margin-top:2px;">
                     Última descarga TBX: {{ g.last_comp_date or '—' }}{% if g.source_days and g.source_days > 1 %} · {{ g.source_days }} días{% endif %}
