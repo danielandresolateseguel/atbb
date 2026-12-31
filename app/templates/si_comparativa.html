@@ -5,9 +5,9 @@
         <div class="tbx-ot-head">
             <div>
                 <div style="font-size:11px;color:#64748b;font-weight:700;text-transform:uppercase;letter-spacing:.05em;">OT TBX</div>
-                <div style="font-weight:800;color:#0f172a;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:16px;">{{ g.tbx_ot }}</div>
+                <div style="font-weight:800;color:#0f172a;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:16px;"><a class="tbx-fm-link" href="https://fieldmanager2.telecom.com.ar/pc/materialesDescargados.html" target="_blank" rel="noopener" data-ot="{{ g.tbx_ot }}" title="Abrir FieldManager (Materiales Descargados) y copiar esta OT al portapapeles" style="color:#0f172a;text-decoration:none;border-bottom:1px dashed #94a3b8;cursor:pointer;">{{ g.tbx_ot }}</a></div>
                 <div style="font-size:12px;color:#475569;font-weight:600;margin-top:2px;">
-                    {% if g.si_ot %}{% if g.si_ot_id %}<a href="{{ url_for('main.si_ot_detail', ot_id=g.si_ot_id) }}" style="color:#1d4ed8;text-decoration:underline;" title="Ver esta OT en el Sistema Integral">SI: {{ g.si_ot }}</a>{% else %}SI: {{ g.si_ot }}{% endif %}{% else %}Sin OT en SI{% endif %}
+                    {% if g.si_ot %}{% if g.si_ot_id %}<a href="{{ url_for('main.si_ot_detail', ot_id=g.si_ot_id) }}" target="_blank" rel="noopener" style="color:#1d4ed8;text-decoration:underline;" title="Ver esta OT en el Sistema Integral">SI: {{ g.si_ot }}</a>{% else %}SI: {{ g.si_ot }}{% endif %}{% else %}Sin OT en SI{% endif %}
                 </div>
                 <div style="font-size:11px;color:#64748b;font-weight:600;margin-top:2px;">
                     Última descarga TBX: {{ g.last_comp_date or '—' }}{% if g.source_days and g.source_days > 1 %} · {{ g.source_days }} días{% endif %}
@@ -546,9 +546,9 @@
         <div class="tbx-ot-head">
             <div>
                 <div style="font-size:11px;color:#64748b;font-weight:700;text-transform:uppercase;letter-spacing:.05em;">OT TBX</div>
-                <div style="font-weight:800;color:#0f172a;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:16px;">{{ g.tbx_ot }}</div>
+                <div style="font-weight:800;color:#0f172a;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:16px;"><a class="tbx-fm-link" href="https://fieldmanager2.telecom.com.ar/pc/materialesDescargados.html" target="_blank" rel="noopener" data-ot="{{ g.tbx_ot }}" title="Abrir FieldManager (Materiales Descargados) y copiar esta OT al portapapeles" style="color:#0f172a;text-decoration:none;border-bottom:1px dashed #94a3b8;cursor:pointer;">{{ g.tbx_ot }}</a></div>
                 <div style="font-size:12px;color:#475569;font-weight:600;margin-top:2px;">
-                    {% if g.si_ot %}{% if g.si_ot_id %}<a href="{{ url_for('main.si_ot_detail', ot_id=g.si_ot_id) }}" style="color:#1d4ed8;text-decoration:underline;" title="Ver esta OT en el Sistema Integral">SI: {{ g.si_ot }}</a>{% else %}SI: {{ g.si_ot }}{% endif %}{% else %}Sin OT en SI{% endif %}
+                    {% if g.si_ot %}{% if g.si_ot_id %}<a href="{{ url_for('main.si_ot_detail', ot_id=g.si_ot_id) }}" target="_blank" rel="noopener" style="color:#1d4ed8;text-decoration:underline;" title="Ver esta OT en el Sistema Integral">SI: {{ g.si_ot }}</a>{% else %}SI: {{ g.si_ot }}{% endif %}{% else %}Sin OT en SI{% endif %}
                 </div>
                 <div style="font-size:11px;color:#64748b;font-weight:600;margin-top:2px;">
                     Última descarga TBX: {{ g.last_comp_date or '—' }}{% if g.source_days and g.source_days > 1 %} · {{ g.source_days }} días{% endif %}
@@ -716,4 +716,50 @@
     }());
 </script>
 {% endif %}
+
+{# Plan B FieldManager: al tocar la OT TBX se abre la pantalla de Materiales
+   Descargados en otra pestaña y se copia la OT al portapapeles para pegar. #}
+<div id="tbx-fm-toast" style="position:fixed;left:50%;bottom:24px;transform:translate(-50%,10px);background:#0f172a;color:#fff;padding:10px 16px;border-radius:8px;font-size:13px;font-weight:600;opacity:0;transition:opacity .2s,transform .2s;pointer-events:none;z-index:9999;max-width:90vw;text-align:center;"></div>
+<script>
+    (function () {
+        function legacyCopy(text) {
+            var ta = document.createElement("textarea");
+            ta.value = text;
+            ta.style.position = "fixed";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.select();
+            try { document.execCommand("copy"); } catch (e) {}
+            document.body.removeChild(ta);
+        }
+
+        function toast(msg) {
+            var el = document.getElementById("tbx-fm-toast");
+            if (!el) { return; }
+            el.textContent = msg;
+            el.style.opacity = "1";
+            el.style.transform = "translate(-50%,0)";
+            clearTimeout(el._t);
+            el._t = setTimeout(function () {
+                el.style.opacity = "0";
+                el.style.transform = "translate(-50%,10px)";
+            }, 2500);
+        }
+
+        document.addEventListener("click", function (ev) {
+            var link = ev.target && ev.target.closest ? ev.target.closest(".tbx-fm-link") : null;
+            if (!link) { return; }
+            var ot = (link.getAttribute("data-ot") || "").trim();
+            if (!ot) { return; }
+            var note = "OT " + ot + " copiada. Pegala con Ctrl+V en FieldManager.";
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(ot).then(function () { toast(note); }, function () {
+                    legacyCopy(ot); toast(note);
+                });
+            } else {
+                legacyCopy(ot); toast(note);
+            }
+        });
+    }());
+</script>
 {% endblock %}
